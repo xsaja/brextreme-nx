@@ -138,6 +138,7 @@ extern "C" void brextreme_profile_thread(const char* name) __attribute__((weak))
 class Threaded final : public Backend {
 public:
     explicit Threaded(std::unique_ptr<Backend> inner) : inner_(std::move(inner)), ranges_(StateRanges()) {
+        g_vsc_generation_valid = true;  // every state the inner backend sees comes through Execute
         ring_ = mem::AllocSystem(kHeaderRing, 64);
         if (std::getenv("BREXTREME_TRACK_STATE")) g_track_state = true;  // off the Switch: on by the environment
         TouchAllState();
@@ -581,12 +582,17 @@ private:
         switch (c.op) {
             case Op::State: {
                 uint8_t* s = reinterpret_cast<uint8_t*>(&state_);
+                static const size_t vsc_at = size_t(reinterpret_cast<const uint8_t*>(&state_.vsc) - s),
+                                    vsc_end = vsc_at + sizeof(state_.vsc);
+                bool vsc_changed = false;
                 for (const uint8_t* p = data; p < data + c.size;) {
                     uint32_t head[2];
                     std::memcpy(head, p, 8);
                     std::memcpy(s + head[0], p + 8, head[1]);
+                    vsc_changed |= head[0] < vsc_end && head[0] + head[1] > vsc_at;
                     p += 8 + head[1];
                 }
+                if (vsc_changed) g_vsc_generation++;
                 if (c.vs >= 0) state_.vs = b.vs[size_t(c.vs)];
                 if (c.ps >= 0) state_.ps = b.ps[size_t(c.ps)];
                 break;

@@ -399,6 +399,13 @@ int main(int, char**) {
         appletUnlockExit();
         return 1;
     }
+    // BREXTREME: video recording (holding Capture). In title mode the game this runs over may allow it, and the
+    // system then asks the title for its recording memory: without appletInitializeGamePlayRecording the console's
+    // fatal module itself went down (Atmosphere report for program 0100000000000034). 96 MB of the heap go to it.
+    if (appletGetAppletType() == AppletType_Application) {
+        Result rc = appletInitializeGamePlayRecording();
+        LOGR("app: video recording %s (0x%X)", R_SUCCEEDED(rc) ? "ready" : "not available", unsigned(rc));
+    }
 
     app::GameFiles game;
     if (!app::FindGame(game)) {

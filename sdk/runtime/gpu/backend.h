@@ -81,6 +81,12 @@ inline std::atomic<uint64_t> g_perf_copied{0}, g_perf_copied_bytes{0};
 
 // STREET (performance): a draw whose constants equal the previous draw's in the same upload ring reuses that upload
 inline std::atomic<bool> g_reuse_constants{false};
+// BREXTREME (performance): bumped by the render thread whenever a state change it applies touches State::vsc, so a
+// backend can tell the vertex shader constants are those of its last draw without comparing them (3 KB a draw was
+// ~16 % of the Switch's render thread in a 2000 draw frame). Valid only while g_vsc_generation_valid (the threaded
+// backend feeds it; a backend called directly must compare)
+inline uint64_t g_vsc_generation = 1;
+inline bool g_vsc_generation_valid = false;
 
 // F3: save the next frame, every draw and target, under diag::CaptureDir
 inline std::atomic<bool> g_capture{false};

@@ -445,11 +445,12 @@ private:
     Upload Constants(const void* data, size_t bytes);
     struct LastConstants {
         uint64_t gen = 0;
+        uint64_t state_gen = 0;  // g_vsc_generation when uploaded, 0 when not known
         size_t bytes = 0;
         Upload at{};
         std::vector<uint8_t> data;
     } last_vsc_, last_dc_;
-    Upload ConstantsReused(LastConstants& last, const void* data, size_t bytes);
+    Upload ConstantsReused(LastConstants& last, const void* data, size_t bytes, uint64_t state_gen = 0);
 
     // command recording
     void BeginWork();
@@ -815,9 +816,16 @@ Upload DekoBackend::Constants(const void* data, size_t bytes) {
     return u;
 }
 
-Upload DekoBackend::ConstantsReused(LastConstants& last, const void* data, size_t bytes) {
+Upload DekoBackend::ConstantsReused(LastConstants& last, const void* data, size_t bytes, uint64_t state_gen) {
+    // BREXTREME: constants no state change touched since they were uploaded are those bytes, without a compare
+    if (gpu::g_reuse_constants.load(std::memory_order_relaxed) && last.gen == upload_gen_ && last.bytes == bytes &&
+        state_gen && last.state_gen == state_gen) {
+        const_reused_++;
+        return last.at;
+    }
     if (gpu::g_reuse_constants.load(std::memory_order_relaxed) && last.gen == upload_gen_ && last.bytes == bytes &&
         !std::memcmp(last.data.data(), data, bytes)) {
+        last.state_gen = state_gen;
         const_reused_++;
         return last.at;
     }
@@ -825,6 +833,7 @@ Upload DekoBackend::ConstantsReused(LastConstants& last, const void* data, size_
     const_uploaded_++;
     upload_bytes_ += bytes;
     last.gen = upload_gen_;
+    last.state_gen = state_gen;
     last.bytes = bytes;
     last.at = u;
     last.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + bytes);
@@ -1715,7 +1724,8 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     uint32_t need = 2 * kUboRange + 1024 + a.index_count * 4 + 16;
     for (uint32_t i = 0; i < a.buffer_count; i++) need += a.buffers[i].bytes + 16;
     if (core_.UploadFree() < need) Submit(false);
-    Upload vc = ConstantsReused(last_vsc_, s.vsc.data(), sizeof(s.vsc));
+    Upload vc = ConstantsReused(last_vsc_, s.vsc.data(), sizeof(s.vsc),
+                                gpu::g_vsc_generation_valid ? gpu::g_vsc_generation : 0);
     Upload dc = ConstantsReused(last_dc_, &c, sizeof(c));
     DkGpuAddr vbuf[16];
     for (uint32_t i = 0; i < a.buffer_count; i++) {
