@@ -753,7 +753,66 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     return true;
 }
 
+// BREXTREME: the debug layer's stored errors (XBE_D3D12_DEBUG) into the log; ID3D12InfoQueue1's callback needs a newer
+// runtime than Windows 10 has, the stored messages are read after each submission instead
+void DumpDebugMessages(ID3D12Device* dev) {
+    static const bool on = GetEnvironmentVariableW(L"XBE_D3D12_DEBUG", nullptr, 0) != 0;
+    static unsigned reported = 0;
+    if (!on || !dev || reported >= 64) return;
+    ComPtr<ID3D12InfoQueue> q;
+    if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&q)))) return;
+    UINT64 n = q->GetNumStoredMessages();
+    std::vector<uint8_t> buf;
+    for (UINT64 i = 0; i < n && reported < 64; i++) {
+        SIZE_T size = 0;
+        if (FAILED(q->GetMessage(i, nullptr, &size))) continue;
+        buf.resize(size);
+        auto* m = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
+        if (FAILED(q->GetMessage(i, m, &size)) || m->Severity > D3D12_MESSAGE_SEVERITY_ERROR) continue;
+        reported++;
+        LOGE("d3d12: debug layer %u: %.*s", unsigned(m->ID), int(m->DescriptionByteLength), m->pDescription);
+    }
+    q->ClearStoredMessages();
+}
+
+// BREXTREME: once the device is lost, why and where (XBE_D3D12_DRED=1 turns on the breadcrumbs and the page fault
+// report before the device is made; without it only the reason)
+void ReportDeviceRemoved(ID3D12Device* dev, const char* where) {
+    static std::atomic<bool> reported{false};
+    if (!dev || reported.exchange(true)) return;
+    LOGE("d3d12: device removed (seen at %s), reason %08lX", where, (unsigned long)dev->GetDeviceRemovedReason());
+    ComPtr<ID3D12DeviceRemovedExtendedData> dred;
+    if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dred)))) return;
+    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs{};
+    if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs))) {
+        for (const D3D12_AUTO_BREADCRUMB_NODE* n = crumbs.pHeadAutoBreadcrumbNode; n; n = n->pNext) {
+            uint32_t done = n->pLastBreadcrumbValue ? *n->pLastBreadcrumbValue : 0;
+            if (done >= n->BreadcrumbCount) continue;  // a list the GPU finished
+            LOGE("d3d12: DRED list %p: %u of %u operations done", static_cast<const void*>(n->pCommandList), done,
+                 n->BreadcrumbCount);
+            for (uint32_t i = done > 8 ? done - 8 : 0; i < std::min(n->BreadcrumbCount, done + 4); i++)
+                LOGE("d3d12: DRED   %s op %u: %d", i == done ? "->" : "  ", i, int(n->pCommandHistory[i]));
+        }
+    }
+    D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
+    if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA) {
+        LOGE("d3d12: DRED page fault at GPU VA %llX", (unsigned long long)fault.PageFaultVA);
+        for (auto* a = fault.pHeadExistingAllocationNode; a; a = a->pNext)
+            LOGE("d3d12: DRED   existing allocation type %d", int(a->AllocationType));
+        for (auto* a = fault.pHeadRecentFreedAllocationNode; a; a = a->pNext)
+            LOGE("d3d12: DRED   recently freed allocation type %d", int(a->AllocationType));
+    }
+}
+
 bool D3D12Backend::CreateDevice() {
+    if (GetEnvironmentVariableW(L"XBE_D3D12_DRED", nullptr, 0)) {
+        ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dred;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dred)))) {
+            dred->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            dred->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            LOGR("d3d12: DRED on");
+        }
+    }
     if (GetEnvironmentVariableW(L"XBE_D3D12_DEBUG", nullptr, 0)) {
         ComPtr<ID3D12Debug> dbg;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg)))) dbg->EnableDebugLayer();
@@ -918,6 +977,7 @@ void D3D12Backend::Submit(bool wait) {
     cl_->Close();
     ID3D12CommandList* lists[] = {cl_.Get()};
     queue_->ExecuteCommandLists(1, lists);
+    DumpDebugMessages(dev_.Get());
     queue_->Signal(fence_.Get(), ++fence_value_);
     Frame& f = CurrentFrame();
     f.fence = fence_value_;
@@ -1569,7 +1629,24 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
     if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d);
     ComPtr<ID3D12PipelineState> pso;
     g_perf.psos++;
-    if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) LOGE("d3d12: pipeline creation failed");
+    HRESULT hr = dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
+    if (hr == DXGI_ERROR_DEVICE_REMOVED) ReportDeviceRemoved(dev_.Get(), "pipeline creation");
+    if (FAILED(hr)) {
+        // what the pipeline asked for, to tell a vertex format, a target format or a state the driver refused
+        static unsigned reported = 0;
+        if (reported++ < 16) {
+            char els[16 * 24] = "";
+            size_t at = 0;
+            for (uint32_t i = 0; i < n && at < sizeof(els) - 24; i++)
+                at += std::snprintf(els + at, sizeof(els) - at, " r%u:f%u/b%u/o%u", el[i].SemanticIndex,
+                                    unsigned(el[i].Format), el[i].InputSlot, el[i].AlignedByteOffset);
+            LOGE("d3d12: pipeline creation failed (hr %08X): topo %u rt %u fmt %u ds %u blend %u %u/%u op %u wmask %X "
+                 "z %u/%u/%u stencil %u fill %X zbias %d slope %.3f vs %llX ps %llX, inputs%s",
+                 unsigned(hr), k.topo, k.has_rt, k.rtfmt, k.has_ds, k.blend, k.src, k.dst, k.op, k.wmask, k.zen,
+                 k.zwrite, k.zfunc, k.sten, k.fill, k.zbias, k.zslope, (unsigned long long)k.vs,
+                 (unsigned long long)k.ps, els);
+        }
+    }
     psos_[h] = pso;
     return pso.Get();
 }
@@ -1831,7 +1908,11 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     sd.AddressW = Address(t[kTssAddressW]);
     // STREET requests -20 during gameplay. Saturate at the host API boundary:
     // an out-of-range D3D12 sampler removes the graphics device.
-    sd.MipLODBias = std::clamp(Bits(t[kTssMipLodBias]), D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+    // BREXTREME: a bias that is not a number reads as none: Bloody Roar Extreme leaves NaN bit patterns in
+    // D3DTSS_MIPMAPLODBIAS at times, clamp passes NaN through, and a sampler made with it lost the D3D12 device
+    // (DXGI_ERROR_INVALID_CALL as the fight loaded)
+    float bias = Bits(t[kTssMipLodBias]);
+    sd.MipLODBias = std::isfinite(bias) ? std::clamp(bias, D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX) : 0.0f;
     sd.MinLOD = float(t[kTssMaxMipLevel]);
     sd.MaxLOD = mip ? D3D12_FLOAT32_MAX : sd.MinLOD;
     Color(t[kTssBorderColor], sd.BorderColor);
@@ -3029,7 +3110,9 @@ void D3D12Backend::Present(const Surface& front) {
     DeliverReports();
     bool vsync = app::Get().vsync;
     auto perf_swap = PerfClock::now();
-    swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    HRESULT present_hr = swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    if (present_hr == DXGI_ERROR_DEVICE_REMOVED || present_hr == DXGI_ERROR_DEVICE_RESET)
+        ReportDeviceRemoved(dev_.Get(), "present");
     if (trace_present) LOGR("BREXTREME present: DXGI complete");
     g_perf.swap += PerfMs(perf_swap);
 

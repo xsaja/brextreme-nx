@@ -1978,7 +1978,8 @@ VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures&
     sd.addressModeV = Address(clamp && v == kTaddressWrap ? kTaddressClamp : v);
     sd.addressModeW = Address(t[kTssAddressW]);
     float limit = props_.limits.maxSamplerLodBias;
-    sd.mipLodBias = std::clamp(Bits(t[kTssMipLodBias]), -limit, limit);
+    float bias = Bits(t[kTssMipLodBias]);  // BREXTREME: NaN reads as none, as d3d12.cpp
+    sd.mipLodBias = std::isfinite(bias) ? std::clamp(bias, -limit, limit) : 0.0f;
     sd.minLod = std::min(float(t[kTssMaxMipLevel]), float(stages.levels[i] - 1));
     sd.maxLod = mip ? VK_LOD_CLAMP_NONE : sd.minLod;
     sd.borderColor = Border(t[kTssBorderColor]);

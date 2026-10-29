@@ -1091,7 +1091,8 @@ uint32_t DekoBackend::StageSamplerMake(const State& s, int i, const DrawTextures
     sd.wrapMode[0] = Wrap(clamp && u == kTaddressWrap ? kTaddressClamp : u);
     sd.wrapMode[1] = Wrap(clamp && v == kTaddressWrap ? kTaddressClamp : v);
     sd.wrapMode[2] = Wrap(t[kTssAddressW]);
-    sd.lodBias = std::clamp(Bits(t[kTssMipLodBias]), -15.0f, 15.0f);
+    float bias = Bits(t[kTssMipLodBias]);  // BREXTREME: NaN reads as none, as d3d12.cpp
+    sd.lodBias = std::isfinite(bias) ? std::clamp(bias, -15.0f, 15.0f) : 0.0f;
     sd.lodClampMin = std::min(float(t[kTssMaxMipLevel]), float(stages.levels[i] - 1));
     sd.lodClampMax = mip ? 1000.0f : sd.lodClampMin;
     sd = BorderSampler(sd, t[kTssBorderColor]);
