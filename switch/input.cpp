@@ -2,7 +2,8 @@
 // own pads. The face buttons by position by default, as an Xbox pad lies under the hand (MVP throws to the bases by
 // the diamond they make): bottom B is the Xbox A, right A is B, left Y is X, top X is Y. buttons_by_name = true in the
 // settings maps them by letter instead. L and R are the triggers, which the game shows as L and R; ZL and ZR the
-// white and black buttons; + is Start and - is Back.
+// white and black buttons; + is Start and - is Back. A lone Joy-Con, held sideways, is a pad of its own (ReadSingle):
+// two players on the console's own pair. + and - together open the system's controllers screen to split or join them.
 #include "core/input.h"
 
 #include <switch.h>
@@ -22,14 +23,46 @@ std::mutex g_lock;
 PadState g_pads[4];
 HidVibrationDeviceHandle g_vib[4][2];
 bool g_vib_ok[4];
+// a Joy-Con on its own has one motor, under its own style: [port][0 left, 1 right]
+HidVibrationDeviceHandle g_vib_single[4][2];
+bool g_vib_single_ok[4][2];
+int g_single[4] = {-1, -1, -1, -1};  // the port's pad is a lone Joy-Con: 0 left, 1 right, -1 not
 bool g_stopped = false;  // HID is about to close: no more calls into it
 
-void Read(PadState& s, Pad& p) {
+// A Joy-Con on its own, held sideways (the hold type is horizontal), rail to the player: its four buttons make the
+// diamond, turned a quarter. The left one's arrows: Left at the bottom (Xbox A), Down on the right (B), Up on the
+// left (X), Right on top (Y); the right one's: A at the bottom, X on the right, B on the left, Y on top. SL and SR,
+// now the shoulders, are the white and black buttons; L/ZL or R/ZR, at the far end, the triggers; - or + is Start
+// and the stick's click Back. HID turns the stick itself for this hold.
+void ReadSingle(bool right, u64 b, Pad& p) {
+    constexpr u64 kLeft[8] = {HidNpadButton_Left,   HidNpadButton_Down,   HidNpadButton_Up, HidNpadButton_Right,
+                              HidNpadButton_LeftSR, HidNpadButton_LeftSL, HidNpadButton_ZL, HidNpadButton_L};
+    constexpr u64 kRight[8] = {HidNpadButton_A,       HidNpadButton_X,       HidNpadButton_B, HidNpadButton_Y,
+                               HidNpadButton_RightSR, HidNpadButton_RightSL, HidNpadButton_ZR, HidNpadButton_R};
+    const u64* map = right ? kRight : kLeft;
+    for (int i = 0; i < 8; i++) p.analog[i] = (b & map[i]) ? 0xFF : 0;
+    if (b & (right ? HidNpadButton_Plus : HidNpadButton_Minus)) p.buttons |= 1u << 4;  // start
+    if (b & (right ? HidNpadButton_StickR : HidNpadButton_StickL)) p.buttons |= 1u << 5;  // back
+}
+
+void Read(PadState& s, Pad& p, int port) {
     if (g_stopped) return;
     padUpdate(&s);
+    g_single[port] = -1;
     if (!padIsConnected(&s)) return;
     p.connected = true;
     u64 b = padGetButtons(&s);
+    const u32 style = padGetStyleSet(&s);
+    if (style & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight) &&
+        !(style & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadHandheld | HidNpadStyleTag_NpadJoyDual))) {
+        const bool right = style & HidNpadStyleTag_NpadJoyRight;
+        g_single[port] = right ? 1 : 0;
+        ReadSingle(right, b, p);
+        HidAnalogStickState st = padGetStickPos(&s, right ? 1 : 0);
+        p.lx = int16_t(std::clamp(st.x, -32767, 32767));
+        p.ly = int16_t(std::clamp(st.y, -32767, 32767));
+        return;
+    }
     // dpad up/down/left/right, start, back, left thumb, right thumb
     constexpr u64 kButtons[8] = {HidNpadButton_Up,   HidNpadButton_Down,  HidNpadButton_Left,     HidNpadButton_Right,
                                  HidNpadButton_Plus, HidNpadButton_Minus, HidNpadButton_StickL, HidNpadButton_StickR};
@@ -59,18 +92,47 @@ void Init() {
     padInitialize(&g_pads[2], HidNpadIdType_No3);
     padInitialize(&g_pads[3], HidNpadIdType_No4);
     const HidNpadIdType ids[4] = {HidNpadIdType_No1, HidNpadIdType_No2, HidNpadIdType_No3, HidNpadIdType_No4};
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i++) {
         g_vib_ok[i] = R_SUCCEEDED(hidInitializeVibrationDevices(g_vib[i], 2, ids[i], HidNpadStyleTag_NpadFullKey));
-    LOGI("input: libnx HID, 4 ports");
+        g_vib_single_ok[i][0] =
+            R_SUCCEEDED(hidInitializeVibrationDevices(&g_vib_single[i][0], 1, ids[i], HidNpadStyleTag_NpadJoyLeft));
+        g_vib_single_ok[i][1] =
+            R_SUCCEEDED(hidInitializeVibrationDevices(&g_vib_single[i][1], 1, ids[i], HidNpadStyleTag_NpadJoyRight));
+    }
+    // a lone Joy-Con is a sideways pad (the console's own default is upright)
+    hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
+    LOGI("input: libnx HID, 4 ports, lone Joy-Cons sideways; + and - together for the controllers screen");
 }
+
+namespace {
+
+// + and - pressed together on a pad that has both: the system's controllers screen, where each Joy-Con of a pair
+// can become a player of its own (SL + SR on it) or two lone ones a pair again. Only player 1 opens it.
+void ControllersScreen(const Pad& p) {
+    static bool held = false;
+    const bool both = (p.buttons & 0x30) == 0x30;
+    if (both == held) return;
+    held = both;
+    if (!both) return;
+    HidLaControllerSupportArg arg;
+    hidLaCreateControllerSupportArg(&arg);
+    arg.hdr.player_count_min = 1;
+    arg.hdr.player_count_max = 4;
+    Result rc = hidLaShowControllerSupport(nullptr, &arg);
+    LOGI("input: controllers screen closed (0x%X)", rc);
+}
+
+}  // namespace
 
 Pad Poll(int port) {
     Pad p;
     if (port < 0 || port > 3) return p;
     {
         std::lock_guard lock(g_lock);
-        Read(g_pads[port], p);
+        Read(g_pads[port], p, port);
     }
+    // outside the lock: the screen takes over until the player leaves it
+    if (port == 0 && p.connected && g_single[0] < 0 && !g_stopped) ControllersScreen(p);
     if (app::kGame.pad) app::kGame.pad(port, p);
     return p;
 }
@@ -78,9 +140,17 @@ Pad Poll(int port) {
 // the motors run until set again
 void Rumble(int port, uint16_t left, uint16_t right) {
     if (app::kGame.rumble) app::kGame.rumble(port, left, right);
-    if (port < 0 || port > 3 || !g_vib_ok[port]) return;
+    if (port < 0 || port > 3) return;
     std::lock_guard lock(g_lock);
     if (g_stopped) return;
+    if (const int side = g_single[port]; side >= 0) {
+        if (!g_vib_single_ok[port][side]) return;
+        const float amp = std::max(left, right) / 65535.0f;
+        HidVibrationValue v = {amp, 160.0f, amp, 320.0f};
+        hidSendVibrationValues(&g_vib_single[port][side], &v, 1);
+        return;
+    }
+    if (!g_vib_ok[port]) return;
     HidVibrationValue v[2] = {};
     float amp[2] = {left / 65535.0f, right / 65535.0f};
     for (int i = 0; i < 2; i++) {
