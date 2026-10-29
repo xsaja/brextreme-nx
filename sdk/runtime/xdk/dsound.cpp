@@ -110,6 +110,7 @@ struct Voice {
     bool playing = false, looping = false, paused = false;
     bool sync = false;  // held until IDirectSound_SynchPlayback
     bool active = false, ending = false;  // stream: took a packet since it went quiet, quiet again once they run out
+    bool starved = false;  // stream: ran out of packets while playing, silent until some are queued again
     double pos = 0;  // frames
     uint32_t freq = 0;
     // stream
@@ -264,14 +265,40 @@ void Levels(Voice& v, float g[8][2]) {
 // a stream goes quiet: the synch hold ends, a started one loses its pause as well
 void Deactivate(Voice& v) {
     v.sync = false;
+    v.starved = false;
     if (v.active) v.active = v.paused = v.ending = false;
 }
+
+// BREXTREME: a stream that runs dry while playing waits for this much sound (or a full queue) before it goes on.
+// Resumed on the first packet, a movie whose packets came just in time (Bloody Roar Extreme's WMV sound on the Switch,
+// fed by the thread that decodes its frames) stuttered at every late one; one longer gap lets the next come early
+constexpr double kStreamRefillSeconds = 0.08;
+std::atomic<uint32_t> g_stream_dry{0};
 
 void Render(float* out, uint32_t frames) {
     std::memset(out, 0, frames * 2 * sizeof(float));
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    {
+        // every 5 s with new ones: how often a stream ran dry
+        static auto last = std::chrono::steady_clock::now();
+        static uint32_t reported = 0;
+        auto now = std::chrono::steady_clock::now();
+        uint32_t dry = g_stream_dry.load(std::memory_order_relaxed);
+        if (dry != reported && now - last > std::chrono::seconds(5)) {
+            LOGR("dsound: a stream ran dry %u times so far (it resumes once %.0f ms are queued)", dry,
+                 kStreamRefillSeconds * 1000);
+            reported = dry;
+            last = now;
+        }
+    }
     for (auto& [obj, v] : g_voices) {
         if (v.paused || v.sync || (!v.stream && !v.playing)) continue;
+        if (v.stream && v.starved) {
+            double queued = -v.pos;
+            for (const Packet& pk : v.packets) queued += FramesOf(v, pk.size);
+            if (!v.ending && v.packets.size() < v.max_packets && queued < kStreamRefillSeconds * v.rate) continue;
+            v.starved = false;
+        }
         float g[8][2];
         Levels(v, g);
         // Xbox PCM voices can contain six interleaved speaker channels.
@@ -300,7 +327,12 @@ void Render(float* out, uint32_t frames) {
                 }
                 if (v.packets.empty()) {
                     v.pos = 0;
-                    if (v.ending) Deactivate(v);
+                    if (v.ending) {
+                        Deactivate(v);
+                    } else if (v.active) {
+                        v.starved = true;
+                        g_stream_dry.fetch_add(1, std::memory_order_relaxed);
+                    }
                     break;
                 }
                 Packet& pk = v.packets.front();
@@ -814,6 +846,7 @@ static void FlushStream(Voice& v) {
     for (auto& pk : v.packets) Complete(v, pk, kFlushed);
     v.packets.clear();
     v.pos = 0;
+    v.starved = false;
     for (auto it = g_done.begin(); it != g_done.end();) {
         if (it->voice != v.obj) {
             ++it;

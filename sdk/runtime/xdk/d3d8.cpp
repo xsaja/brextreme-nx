@@ -377,6 +377,13 @@ HLE_STDCALL(D3D_BlockOnResource, 1) {
 // title may read what the GPU drew
 HLE_WRAP(Lock2DSurface, 6) {
     uint32_t res = a[0];
+#ifdef __SWITCH__
+    // BREXTREME: flag 0x40 makes the lock return the data's address in the write combined view at 0xF0000000, which
+    // the Switch does not map (memory.cpp: a second view of the same memory is refused); without it the same bytes
+    // come at their usual 0x80000000 address. Bloody Roar Extreme locks a 640x480 surface this way at a KO and read
+    // past the guest space (crash in sub_00035940 at F159DBFC)
+    if (a[5] & 0x40) W32(ctx.esp + 0x18, a[5] & ~0x40u);
+#endif
     if ((a[5] & 0x20) && res && g_backend) {  // D3DLOCK_NOOVERWRITE
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         g_backend->SyncLate(mem::VirtualFromPhysical(R32(res + 4)));

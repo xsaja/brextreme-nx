@@ -6,15 +6,15 @@ $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'switch_sd\switch\brextreme-nx'
 $nro = Join-Path $root 'build-switch\brextreme.nro'
 if (-not (Test-Path $nro)) { throw "No ${nro}: build it first (switch/build.sh)" }
-Remove-Item -Recurse -Force (Join-Path $root 'switch_sd') -ErrorAction SilentlyContinue
+# only the package's own files are replaced: anything else there (a tester's logs copied back, say) stays
 New-Item -ItemType Directory -Force (Join-Path $out 'game') | Out-Null
-Copy-Item $nro $out
-Copy-Item (Join-Path $root 'switch\brextreme-settings.toml') $out
+Copy-Item $nro $out -Force
+Copy-Item (Join-Path $root 'switch\brextreme-settings.toml') $out -Force
 Set-Content (Join-Path $out 'game\PUT-THE-GAME-HERE.txt') -Encoding utf8 -Value @'
 Copy the files of your Bloody Roar Extreme disc (Xbox) here: default.xbe with all its folders,
 or an .iso image of the disc. They are the same files as the assets folder of the Windows package.
 '@
 
 # every license of what the NRO carries (tools/make_licenses.py writes it)
-Copy-Item (Join-Path $root 'LICENSES.txt') $out
+Copy-Item (Join-Path $root 'LICENSES.txt') $out -Force
 Get-ChildItem -Recurse $out | Select-Object FullName, Length
