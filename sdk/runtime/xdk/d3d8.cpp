@@ -444,11 +444,77 @@ HLE_STDCALL(D3DDevice_SetSoftDisplayFilter, 1) { return 0; }
 HLE_STDCALL(D3DDevice_EnableOverlay, 1) { return 0; }
 #if HAS_D3DDevice_UpdateOverlay
 // BREXTREME: (surface, src rect, dst rect, color key enable, color key). The original programs the NV2A's video
-// overlay registers through the miniport, which the host does not have. Bloody Roar Extreme shows its WMV movies
-// (decoded by WMVDEC into a YUY2 surface) this way. For now the frame is accepted and not shown: the movies run
-// unseen and the game goes on past them. TODO: draw the surface over the frame (texture.cpp decodes YUY2).
+// overlay registers through the miniport, which the host does not have; the overlay was put on screen at scan-out,
+// over the frame buffer. Bloody Roar Extreme shows its WMV movies (decoded by WMVDEC into a YUY2 surface, the game
+// does not swap meanwhile) this way. Here each frame is decoded (texture.cpp's YUY2/UYVY, BT.601), scaled from the
+// source rect to the destination rect into a surface of the back buffer's size and format, black around it, and
+// presented: every backend uploads a surface the CPU wrote. Two surfaces in turn, so a frame being written is not the
+// one the render thread is still reading. The color key is ignored (nothing is drawn under the overlay here).
+namespace {
+uint32_t g_overlay[2] = {}, g_overlay_next = 0;
+}  // namespace
 HLE_STDCALL(D3DDevice_UpdateOverlay, 5) {
-    LOG_FIRST(4, "d3d: UpdateOverlay surface %08X, not shown yet", a[0]);
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    gpu::TextureDesc src, bb;
+    if (!g_backend || !gpu::Describe(a[0], src) || (src.format != 0x24 && src.format != 0x25) || !src.linear ||
+        !gpu::Describe(g_buffers[1], bb)) {
+        LOG_FIRST(4, "d3d: UpdateOverlay surface %08X not shown (not a linear YUY2/UYVY surface)", a[0]);
+        return 0;
+    }
+    uint32_t& out = g_overlay[g_overlay_next];
+    g_overlay_next ^= 1;
+    gpu::TextureDesc dst;
+    if (!out || !gpu::Describe(out, dst) || dst.width != bb.width || dst.height != bb.height) {
+        out = NewSurface(bb.width, bb.height, (R32(g_buffers[1] + 12) >> 8) & 0xFF, 4);
+        gpu::Describe(out, dst);
+        LOG_FIRST(4, "d3d: UpdateOverlay %ux%u frames shown in a %ux%u surface", src.width, src.height, dst.width, dst.height);
+    }
+    std::vector<uint8_t> rgb;
+    uint32_t pitch = 0;
+    gpu::DecodeLevel(src, 0, 0, static_cast<const uint8_t*>(HostPtr(src.data)), nullptr, rgb, pitch);
+    auto rect = [](uint32_t r, int32_t w, int32_t h, int32_t (&v)[4]) {
+        v[0] = 0, v[1] = 0, v[2] = w, v[3] = h;
+        if (r) for (int i = 0; i < 4; i++) v[i] = int32_t(R32(r + i * 4));
+    };
+    int32_t sr[4], dr[4];
+    rect(a[1], int32_t(src.width), int32_t(src.height), sr);
+    rect(a[2], int32_t(dst.width), int32_t(dst.height), dr);
+    sr[0] = std::clamp(sr[0], 0, int32_t(src.width) - 1), sr[2] = std::clamp(sr[2], sr[0] + 1, int32_t(src.width));
+    sr[1] = std::clamp(sr[1], 0, int32_t(src.height) - 1), sr[3] = std::clamp(sr[3], sr[1] + 1, int32_t(src.height));
+    uint8_t* o = static_cast<uint8_t*>(HostPtr(dst.data));
+    float sx = float(sr[2] - sr[0]) / float(std::max(dr[2] - dr[0], 1));
+    float sy = float(sr[3] - sr[1]) / float(std::max(dr[3] - dr[1], 1));
+    for (int32_t y = 0; y < int32_t(dst.height); y++) {
+        uint32_t* row = reinterpret_cast<uint32_t*>(o + size_t(y) * dst.pitch);
+        if (y < dr[1] || y >= dr[3]) {
+            std::fill(row, row + dst.width, 0xFF000000u);
+            continue;
+        }
+        // bilinear, texel centres on texel centres
+        float fy = std::clamp(sr[1] + (float(y - dr[1]) + 0.5f) * sy - 0.5f, float(sr[1]), float(sr[3] - 1));
+        int32_t y0 = int32_t(fy), y1 = std::min(y0 + 1, sr[3] - 1);
+        uint32_t wy = uint32_t((fy - float(y0)) * 256.0f);
+        const uint8_t* r0 = &rgb[size_t(y0) * pitch];
+        const uint8_t* r1 = &rgb[size_t(y1) * pitch];
+        for (int32_t x = 0; x < int32_t(dst.width); x++) {
+            if (x < dr[0] || x >= dr[2]) {
+                row[x] = 0xFF000000u;
+                continue;
+            }
+            float fx = std::clamp(sr[0] + (float(x - dr[0]) + 0.5f) * sx - 0.5f, float(sr[0]), float(sr[2] - 1));
+            int32_t x0 = int32_t(fx), x1 = std::min(x0 + 1, sr[2] - 1);
+            uint32_t wx = uint32_t((fx - float(x0)) * 256.0f);
+            uint32_t px = 0xFF000000u;
+            for (int c = 0; c < 3; c++) {
+                uint32_t top = r0[x0 * 4 + c] * (256 - wx) + r0[x1 * 4 + c] * wx;
+                uint32_t bot = r1[x0 * 4 + c] * (256 - wx) + r1[x1 * 4 + c] * wx;
+                px |= ((top * (256 - wy) + bot * wy) >> 16) << (c * 8);
+            }
+            row[x] = px;
+        }
+    }
+    gpu::MarkDirty(out);
+    g_backend->Present(SurfaceOf(out));
     return 0;
 }
 #endif
