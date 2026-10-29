@@ -43,6 +43,10 @@ using namespace kernel;
 #define SYM_D3DDevice_SetBackBufferScale FFFFFE04
 #define HAS_D3DDevice_SetBackBufferScale 0
 #endif
+#ifndef SYM_D3DDevice_UpdateOverlay
+#define SYM_D3DDevice_UpdateOverlay FFFFFE05
+#define HAS_D3DDevice_UpdateOverlay 0
+#endif
 
 namespace d3d {
 
@@ -438,6 +442,16 @@ HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {
 HLE_STDCALL(D3DDevice_SetFlickerFilter, 1) { return 0; }
 HLE_STDCALL(D3DDevice_SetSoftDisplayFilter, 1) { return 0; }
 HLE_STDCALL(D3DDevice_EnableOverlay, 1) { return 0; }
+#if HAS_D3DDevice_UpdateOverlay
+// BREXTREME: (surface, src rect, dst rect, color key enable, color key). The original programs the NV2A's video
+// overlay registers through the miniport, which the host does not have. Bloody Roar Extreme shows its WMV movies
+// (decoded by WMVDEC into a YUY2 surface) this way. For now the frame is accepted and not shown: the movies run
+// unseen and the game goes on past them. TODO: draw the surface over the frame (texture.cpp decodes YUY2).
+HLE_STDCALL(D3DDevice_UpdateOverlay, 5) {
+    LOG_FIRST(4, "d3d: UpdateOverlay surface %08X, not shown yet", a[0]);
+    return 0;
+}
+#endif
 // the front buffer, read back at the guest size, is kept for the next instance after a quick reboot, which may
 // fade from it at its first frames
 HLE_STDCALL(D3DDevice_PersistDisplay, 0) {

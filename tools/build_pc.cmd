@@ -12,7 +12,7 @@ if not exist "game\assets\default.xbe" (
  exit /b 1
 )
 if "%VERBOSE%"=="" set VERBOSE=OFF
-cmake -S pc -B build-pc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSTREET_VERBOSE_LOG=%VERBOSE%
+cmake -S pc -B build-pc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBREXTREME_VERBOSE_LOG=%VERBOSE%
 if errorlevel 1 exit /b 1
 rem first build: the config from the XDK signatures, then configure again with it
 if not exist "game\config\game.toml" (

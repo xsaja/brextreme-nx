@@ -13,6 +13,8 @@ code_sections = [".text", "D3D", "XGRPH", "DSOUND", "WMVDEC", "XPP"]
 [functions]
 # the CDirectSoundStream constructor (stores both vtables): named so xbe_symbols --sign anchors DSound_StreamVtable in it
 0x000FDF71 = "CDirectSoundStream_Constructor"
+# a static initializer the CRT's _initterm (0xE3150) calls from the table at 0x14B548; reached only through it
+0x000E64D0 = ""
 
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
@@ -27,14 +29,14 @@ BinkNextFrame                                        = 0
 BinkWait                                             = 0
 CDevice_KickOff                                      = 0x0EF9C0  # 5233 by hand: FIFA Street's 251BB0 instruction for instruction, device offsets 0x358/0x17C0/0x17C8
 CDirectSoundStream_AddRef                            = 0x0FD335
-CDirectSoundStream_Discontinuity                     = 0
-CDirectSoundStream_Flush                             = 0
+CDirectSoundStream_Discontinuity                     = 0x0FD431  # 5233 by hand: stream vtable slot 5, ret 4
+CDirectSoundStream_Flush                             = 0x0FD47E  # 5233 by hand: stream vtable slot 6, ret 4
 CDirectSoundStream_FlushEx                           = 0
-CDirectSoundStream_GetInfo                           = 0
-CDirectSoundStream_GetStatus                         = 0
+CDirectSoundStream_GetInfo                           = 0x0FD3CA  # 5233 by hand: stream vtable slot 2, ret 8
+CDirectSoundStream_GetStatus                         = 0x0FD4C9  # 5233 by hand: stream vtable slot 3, ret 8
 CDirectSoundStream_Pause                             = 0x0FD591
-CDirectSoundStream_Process                           = 0
-CDirectSoundStream_Release                           = 0
+CDirectSoundStream_Process                           = 0x0FD51A  # 5233 by hand: stream vtable slot 4, ret 12; the movie player 0xC50AC calls it through the vtable (its original code crashed on the host's stream object)
+CDirectSoundStream_Release                           = 0x0FD37C  # 5233 by hand: XMediaObject vtable 0x14A918 slot 1 (AddRef 0xFD335 is slot 0), ret 4
 CDirectSoundStream_SetFilter                         = 0
 CDirectSoundStream_SetFormat                         = 0
 CDirectSoundStream_SetFrequency                      = 0
@@ -81,6 +83,7 @@ D3DDevice_DrawIndexedVertices                        = 0x0ECB70
 D3DDevice_DrawVertices                               = 0x0ECAD0
 D3DDevice_DrawVerticesUP                             = 0x0EC970  # 5233 by hand: signature constants 0.91 (ret 16, 0x7FF/0x800/0x80); 40 game callers
 D3DDevice_EnableOverlay                              = 0x0F0320
+D3DDevice_UpdateOverlay = 0x0F01A0  # 5233 by hand: 5 args (ret 0x14), beside EnableOverlay 0xF0320; writes the NV2A overlay registers +0x8700/+0x8920.. through the miniport; the movie player 0xC4CC0 calls it
 D3DDevice_End                                        = 0  # 5233: not in this image (no candidate; the game does not call it)
 D3DDevice_EndPush                                    = 0x0EF9B0  # 5233 by hand: matches FIFA Street's (5849) 251BA0, 1.00 with constants masked
 D3DDevice_FlushVertexCache                           = 0  # 5233: not in this image (no candidate; the game does not call it)
