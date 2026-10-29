@@ -6,6 +6,15 @@
 #include <mutex>
 
 #include <SDL3/SDL.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "app/app.h"
 #include "core/log.h"
@@ -37,6 +46,36 @@ void RemovePad(SDL_JoystickID id) {
         LOGI("input: controller %d unplugged", i + 1);
     }
 }
+
+#ifdef _WIN32
+// BREXTREME: the keyboard is a pad of its own on the first port no controller holds, always connected: with one
+// controller a second player (the game offers Versus only with two pads), with none player 1. Read only while the
+// game's window has the focus. WASD or the arrows move; J K U I are A B X Y, E black, Q white, left Shift and left
+// Ctrl the left and right triggers, Enter Start (Alt+Enter stays full screen), Backspace Back.
+int KeyboardPort() {
+    SDL_Gamepad** slot = std::find(std::begin(g_pads), std::end(g_pads), nullptr);
+    return slot == std::end(g_pads) ? -1 : int(slot - g_pads);
+}
+
+void ReadKeyboard(Pad& p) {
+    p.connected = true;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid != GetCurrentProcessId()) return;
+    auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    const bool alt = down(VK_MENU);
+    const bool held[8] = {down('W') || down(VK_UP),   down('S') || down(VK_DOWN), down('A') || down(VK_LEFT),
+                          down('D') || down(VK_RIGHT), down(VK_RETURN) && !alt,   down(VK_BACK),
+                          false,                       false};
+    for (int i = 0; i < 8; i++)
+        if (held[i]) p.buttons |= uint16_t(1u << i);
+    constexpr int kAnalog[8] = {'J', 'K', 'U', 'I', 'E', 'Q', VK_LSHIFT, VK_LCONTROL};
+    for (int i = 0; i < 8; i++) p.analog[i] = down(kAnalog[i]) ? 0xFF : 0;
+    // the stick too, for menus and moves that read it
+    p.lx = int16_t((held[3] ? 32767 : 0) - (held[2] ? 32767 : 0));
+    p.ly = int16_t((held[0] ? 32767 : 0) - (held[1] ? 32767 : 0));
+}
+#endif
 
 // once a millisecond at most, however many ports and threads read
 void UpdatePads() {
@@ -106,6 +145,11 @@ Pad Poll(int port) {
             p.rx = int16_t(axis(SDL_GAMEPAD_AXIS_RIGHTX));
             p.ry = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_RIGHTY));
         }
+#ifdef _WIN32
+        else if (port >= 0 && port == KeyboardPort()) {
+            ReadKeyboard(p);
+        }
+#endif
     }
     if (app::kGame.pad) app::kGame.pad(port, p);
     return p;
