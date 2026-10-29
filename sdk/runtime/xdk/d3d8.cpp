@@ -441,18 +441,47 @@ HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {
 }
 HLE_STDCALL(D3DDevice_SetFlickerFilter, 1) { return 0; }
 HLE_STDCALL(D3DDevice_SetSoftDisplayFilter, 1) { return 0; }
-HLE_STDCALL(D3DDevice_EnableOverlay, 1) { return 0; }
-#if HAS_D3DDevice_UpdateOverlay
-// BREXTREME: (surface, src rect, dst rect, color key enable, color key). The original programs the NV2A's video
-// overlay registers through the miniport, which the host does not have; the overlay was put on screen at scan-out,
-// over the frame buffer. Bloody Roar Extreme shows its WMV movies (decoded by WMVDEC into a YUY2 surface, the game
-// does not swap meanwhile) this way. Here each frame is decoded (texture.cpp's YUY2/UYVY, BT.601), scaled from the
-// source rect to the destination rect into a surface of the back buffer's size and format, black around it, and
-// presented: every backend uploads a surface the CPU wrote. Two surfaces in turn, so a frame being written is not the
-// one the render thread is still reading. The color key is ignored (nothing is drawn under the overlay here).
+// BREXTREME: the video overlay. The original programs the NV2A's overlay registers through the miniport, which the
+// host does not have; the console put the overlay on screen at scan-out, over the frame buffer (where the colour key
+// matches, when one is on). Bloody Roar Extreme shows its WMV movies this way, decoded by WMVDEC into a YUY2 surface,
+// colour key off. Here UpdateOverlay decodes each frame into a surface of the back buffer's size and format (black
+// around the destination rect) that every backend uploads, as the CPU wrote it; two surfaces in turn, so a frame
+// being written is not the one the render thread still reads. While the overlay is on, a Swap shows that surface
+// instead of the frame buffer it covers: the game swaps black frames under some movies (the arcade prologue), which
+// showed in turn with the movie and flickered. UpdateOverlay presents by itself only when the game is not swapping
+// (the boot movies): two presents a frame waited for two vertical blanks and starved the movie's sound on the Switch.
 namespace {
 uint32_t g_overlay[2] = {}, g_overlay_next = 0;
+uint32_t g_overlay_shown = 0;  // the surface holding the newest frame, 0 when the overlay is off
+std::chrono::steady_clock::time_point g_overlay_time{}, g_last_swap{};
+constexpr auto kOverlayStale = std::chrono::milliseconds(250);  // a movie that stopped updating no longer covers swaps
+
+bool OverlayCovers() {
+    return g_overlay_shown && std::chrono::steady_clock::now() - g_overlay_time < kOverlayStale;
+}
+
+inline uint8_t Clamp8(int v) { return uint8_t(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+// one packed 4:2:2 pair to two X8R8G8B8 pixels, BT.601 studio range as texture.cpp decodes it
+inline void Yuv422(const uint8_t* p, bool yuy2, uint32_t* o, bool two) {
+    int y0 = yuy2 ? p[0] : p[1], u = yuy2 ? p[1] : p[0], y1 = yuy2 ? p[2] : p[3], v = yuy2 ? p[3] : p[2];
+    int d = u - 128, e = v - 128;
+    int r = 409 * e + 128, g = -100 * d - 208 * e + 128, b = 516 * d + 128;
+    int c = 298 * (y0 - 16);
+    o[0] = 0xFF000000u | uint32_t(Clamp8((c + r) >> 8)) << 16 | uint32_t(Clamp8((c + g) >> 8)) << 8 | Clamp8((c + b) >> 8);
+    if (!two) return;
+    c = 298 * (y1 - 16);
+    o[1] = 0xFF000000u | uint32_t(Clamp8((c + r) >> 8)) << 16 | uint32_t(Clamp8((c + g) >> 8)) << 8 | Clamp8((c + b) >> 8);
+}
 }  // namespace
+
+HLE_STDCALL(D3DDevice_EnableOverlay, 1) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (!a[0]) g_overlay_shown = 0;
+    return 0;
+}
+#if HAS_D3DDevice_UpdateOverlay
+// (surface, src rect, dst rect, colour key enable, colour key); the colour key is not applied
 HLE_STDCALL(D3DDevice_UpdateOverlay, 5) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     gpu::TextureDesc src, bb;
@@ -461,6 +490,7 @@ HLE_STDCALL(D3DDevice_UpdateOverlay, 5) {
         LOG_FIRST(4, "d3d: UpdateOverlay surface %08X not shown (not a linear YUY2/UYVY surface)", a[0]);
         return 0;
     }
+    if (a[3]) LOG_FIRST(1, "d3d: UpdateOverlay with colour key %08X, not applied", a[4]);
     uint32_t& out = g_overlay[g_overlay_next];
     g_overlay_next ^= 1;
     gpu::TextureDesc dst;
@@ -469,9 +499,6 @@ HLE_STDCALL(D3DDevice_UpdateOverlay, 5) {
         gpu::Describe(out, dst);
         LOG_FIRST(4, "d3d: UpdateOverlay %ux%u frames shown in a %ux%u surface", src.width, src.height, dst.width, dst.height);
     }
-    std::vector<uint8_t> rgb;
-    uint32_t pitch = 0;
-    gpu::DecodeLevel(src, 0, 0, static_cast<const uint8_t*>(HostPtr(src.data)), nullptr, rgb, pitch);
     auto rect = [](uint32_t r, int32_t w, int32_t h, int32_t (&v)[4]) {
         v[0] = 0, v[1] = 0, v[2] = w, v[3] = h;
         if (r) for (int i = 0; i < 4; i++) v[i] = int32_t(R32(r + i * 4));
@@ -481,40 +508,62 @@ HLE_STDCALL(D3DDevice_UpdateOverlay, 5) {
     rect(a[2], int32_t(dst.width), int32_t(dst.height), dr);
     sr[0] = std::clamp(sr[0], 0, int32_t(src.width) - 1), sr[2] = std::clamp(sr[2], sr[0] + 1, int32_t(src.width));
     sr[1] = std::clamp(sr[1], 0, int32_t(src.height) - 1), sr[3] = std::clamp(sr[3], sr[1] + 1, int32_t(src.height));
+    dr[0] = std::clamp(dr[0], 0, int32_t(dst.width)), dr[2] = std::clamp(dr[2], dr[0], int32_t(dst.width));
+    dr[1] = std::clamp(dr[1], 0, int32_t(dst.height)), dr[3] = std::clamp(dr[3], dr[1], int32_t(dst.height));
+    const auto t0 = std::chrono::steady_clock::now();
     uint8_t* o = static_cast<uint8_t*>(HostPtr(dst.data));
-    float sx = float(sr[2] - sr[0]) / float(std::max(dr[2] - dr[0], 1));
-    float sy = float(sr[3] - sr[1]) / float(std::max(dr[3] - dr[1], 1));
+    const uint8_t* in = static_cast<const uint8_t*>(HostPtr(src.data));
+    const bool yuy2 = src.format == 0x24;
+    const int32_t dw = dr[2] - dr[0], dh = dr[3] - dr[1], sw = sr[2] - sr[0], sh = sr[3] - sr[1];
     for (int32_t y = 0; y < int32_t(dst.height); y++) {
         uint32_t* row = reinterpret_cast<uint32_t*>(o + size_t(y) * dst.pitch);
-        if (y < dr[1] || y >= dr[3]) {
+        if (y < dr[1] || y >= dr[3] || !dw) {
             std::fill(row, row + dst.width, 0xFF000000u);
             continue;
         }
-        // bilinear, texel centres on texel centres
-        float fy = std::clamp(sr[1] + (float(y - dr[1]) + 0.5f) * sy - 0.5f, float(sr[1]), float(sr[3] - 1));
-        int32_t y0 = int32_t(fy), y1 = std::min(y0 + 1, sr[3] - 1);
-        uint32_t wy = uint32_t((fy - float(y0)) * 256.0f);
-        const uint8_t* r0 = &rgb[size_t(y0) * pitch];
-        const uint8_t* r1 = &rgb[size_t(y1) * pitch];
-        for (int32_t x = 0; x < int32_t(dst.width); x++) {
-            if (x < dr[0] || x >= dr[2]) {
-                row[x] = 0xFF000000u;
-                continue;
-            }
-            float fx = std::clamp(sr[0] + (float(x - dr[0]) + 0.5f) * sx - 0.5f, float(sr[0]), float(sr[2] - 1));
-            int32_t x0 = int32_t(fx), x1 = std::min(x0 + 1, sr[2] - 1);
-            uint32_t wx = uint32_t((fx - float(x0)) * 256.0f);
-            uint32_t px = 0xFF000000u;
-            for (int c = 0; c < 3; c++) {
-                uint32_t top = r0[x0 * 4 + c] * (256 - wx) + r0[x1 * 4 + c] * wx;
-                uint32_t bot = r1[x0 * 4 + c] * (256 - wx) + r1[x1 * 4 + c] * wx;
-                px |= ((top * (256 - wy) + bot * wy) >> 16) << (c * 8);
-            }
-            row[x] = px;
+        std::fill(row, row + dr[0], 0xFF000000u);
+        std::fill(row + dr[2], row + dst.width, 0xFF000000u);
+        if (dw == sw && dh == sh && !(sr[0] & 1)) {
+            // one to one (the usual case: a 640x480 movie on a 640x480 screen): converted straight, no float
+            const uint8_t* line = in + size_t(sr[1] + y - dr[1]) * src.pitch + size_t(sr[0]) * 2;
+            for (int32_t x = 0; x < dw; x += 2) Yuv422(line + x * 2, yuy2, row + dr[0] + x, x + 1 < dw);
+            continue;
+        }
+        // scaled: the nearest source line, linear across it in 8 bit fixed point
+        int32_t sy = sr[1] + int32_t((int64_t(y - dr[1]) * sh + sh / 2) / std::max(dh, 1));
+        const uint8_t* line = in + size_t(std::min(sy, sr[3] - 1)) * src.pitch;
+        uint32_t step = uint32_t((uint64_t(sw) << 16) / uint64_t(dw)), fx = uint32_t(sr[0]) << 16;
+        for (int32_t x = 0; x < dw; x++, fx += step) {
+            uint32_t sx = std::min(fx >> 16, uint32_t(sr[2] - 1));
+            uint32_t px[2];
+            Yuv422(line + (sx & ~1u) * 2, yuy2, px, true);
+            row[dr[0] + x] = px[sx & 1];
         }
     }
     gpu::MarkDirty(out);
-    g_backend->Present(SurfaceOf(out));
+    g_overlay_shown = out;
+    auto now = std::chrono::steady_clock::now();
+    {
+        // every 5 s of a movie: the frames it got (a 30 fps movie below 30 lags, and its sound with it) and what the
+        // conversion here cost of each
+        static auto window = now;
+        static uint32_t frames = 0;
+        static double convert_ms = 0;
+        frames++;
+        convert_ms += std::chrono::duration<double, std::milli>(now - t0).count();
+        double secs = std::chrono::duration<double>(now - window).count();
+        if (secs >= 5.0 || now - g_overlay_time > std::chrono::seconds(1)) {
+            if (frames > 1 && secs < 30.0)
+                LOGR("d3d: video overlay %.1f frames a second, %.2f ms each to convert, %s", frames / secs,
+                     convert_ms / frames, now - g_last_swap > kOverlayStale ? "presented here" : "shown by the swaps");
+            window = now;
+            frames = 0;
+            convert_ms = 0;
+        }
+    }
+    g_overlay_time = now;
+    // the game swapping meanwhile shows it at its next Swap, so a frame is presented once
+    if (now - g_last_swap > kOverlayStale) g_backend->Present(SurfaceOf(out));
     return 0;
 }
 #endif
@@ -654,7 +703,11 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
     Walk(Dev(kDevPush));  // reports asked for at the end of the frame
     if (trace_boot) LOGR("BREXTREME swap: walk complete, presenting");
     const uint32_t shown = R32(g_buffers[1] + 4);
-    if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]));
+    g_last_swap = std::chrono::steady_clock::now();
+    // the video overlay covers the frame buffer while it is on (BREXTREME, see UpdateOverlay)
+    const bool covered = OverlayCovers();
+    if (covered) LOG_FIRST(2, "d3d: swap %u shows the video overlay over the frame buffer", g_presents.load());
+    if (g_backend) g_backend->Present(covered ? SurfaceOf(g_overlay_shown) : SurfaceOf(g_buffers[1]));
     if (trace_boot) LOGR("BREXTREME swap: present complete");
     app::Pace();
     // like the XDK, the surfaces stay put and their memory rotates: titles keep back buffer pointers and copy its data

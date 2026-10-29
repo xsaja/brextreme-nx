@@ -677,8 +677,11 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
             IoStatus(iosb, kSuccess, 8);
             return kSuccess;
         case 34:  // FileNetworkOpenInformation
+            // BREXTREME: the size found above (through the handle when the file is open): on the Switch a stat by
+            // path fails on a file the title holds open for writing, which gave GetFileSize 0xFFFFFFFF and made
+            // Bloody Roar Extreme's new save fail ("failed") right after creating its data file
             if (f->entry) FillNetworkInfo(out, *f->entry);
-            else FillNetworkInfo(out, f->host);
+            else FillNetworkInfo(out, HostTime(f->host), f->dir || ec ? 0 : size, f->dir);
             IoStatus(iosb, kSuccess, 0x38);
             return kSuccess;
         case 22:  // FileModeInformation
