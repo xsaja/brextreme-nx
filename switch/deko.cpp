@@ -67,7 +67,7 @@ constexpr DkImageFormat kBgra = DkImageFormat_BGRA8_Unorm;
 constexpr DkImageFormat kDepthFormat = DkImageFormat_Z24S8;
 static_assert(sizeof(DrawConstants) <= kUboRange);
 // bumped when the SPIR-V to GLSL conversion or uam changes: older DKSH files are not used
-constexpr const char* kDkshTag = "dk1";
+constexpr const char* kDkshTag = "dk2";  // BREXTREME: dk2, the vertex shaders with an invariant gl_Position
 
 // the full screen passes, as vulkan.cpp's (its kBlitHlsl and kDepthHlsl)
 const char* kBlitHlsl = R"(

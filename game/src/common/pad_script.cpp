@@ -5,6 +5,7 @@
 //                      left, right) RS RSD RSL RSR (right stick)
 //   WAIT seconds       nothing pressed
 //   SHOT               the F12 capture of the next frame (screenshots/ beside the exe)
+//   CAPTURE            the F3 diagnostic capture of the next frame: every draw and target (XBE_CAPTURE_DIR, D3D12)
 // From the file BREXTREME_PAD_SCRIPT names at start, and from a file named cmd beside the exe, read and deleted every
 // 100 ms while the game runs.
 #include <chrono>
@@ -113,6 +114,9 @@ void ScriptPad(int port, input::Pad& pad) {
         LOGR("pad script: %s %.2f", s.what.c_str(), s.seconds);
         if (s.what == "SHOT") {
             gpu::g_screenshot.store(true);
+            g_held.clear();
+        } else if (s.what == "CAPTURE") {
+            gpu::g_capture.store(true);
             g_held.clear();
         } else if (s.what == "WAIT") {
             g_held.clear();

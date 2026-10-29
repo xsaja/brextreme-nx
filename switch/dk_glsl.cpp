@@ -42,6 +42,24 @@ Glsl FromSpirv(const std::vector<uint32_t>& spirv) {
         // constant buffers keep their binding (0, 1); the descriptor set has no meaning in deko3d
         spirv_cross::ShaderResources res = glsl.get_shader_resources();
         for (const spirv_cross::Resource& r : res.uniform_buffers) glsl.unset_decoration(r.id, spv::DecorationDescriptorSet);
+        // BREXTREME: gl_Position invariant, so two vertex shaders that compute a position the same way give the same
+        // bits. The HLSL's precise only stops contractions inside one shader; uam still optimised each program on its
+        // own, and a second pass over the same geometry with LESSEQUAL lost now and then (Bloody Roar Extreme's night
+        // city: the lit base of a building showed through its dark layer for single frames on the console)
+        if (out.stage == Stage::Vertex) {
+            for (const spirv_cross::BuiltInResource& b : res.builtin_outputs) {
+                if (b.builtin != spv::BuiltInPosition) continue;
+                const spirv_cross::SPIRType& t = glsl.get_type(b.resource.base_type_id);
+                if (glsl.has_decoration(t.self, spv::DecorationBlock)) {
+                    for (uint32_t m = 0; m < uint32_t(t.member_types.size()); m++)
+                        if (glsl.has_member_decoration(t.self, m, spv::DecorationBuiltIn) &&
+                            glsl.get_member_decoration(t.self, m, spv::DecorationBuiltIn) == spv::BuiltInPosition)
+                            glsl.set_member_decoration(t.self, m, spv::DecorationInvariant);
+                } else {
+                    glsl.set_decoration(b.resource.id, spv::DecorationInvariant);
+                }
+            }
+        }
         out.text = glsl.compile();
     } catch (const std::exception& e) {
         out.error = e.what();
