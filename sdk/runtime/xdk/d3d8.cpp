@@ -170,16 +170,24 @@ uint32_t NewSurface(uint32_t w, uint32_t h, uint32_t fmt, uint32_t bpp) {
 }
 
 void SyncDeferred() {
-    // deferred states live in the title's memory, the inline SetRenderState and SetTextureStageState write them
-    for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) {
-        uint32_t v = R32(kRenderState + i * 4);
-        if (v != g_state.rs[i]) TOUCH(g_state.rs[i]), g_state.rs[i] = v;
-    }
-    for (int s = 0; s < 4; s++)
+    // deferred states live in the title's memory, the inline SetRenderState and SetTextureStageState write them.
+    // BREXTREME: each block compared whole first, it rarely changes between draws: one load and compare per state
+    // (132 a draw) was 6 % of the title thread on the Switch
+    constexpr uint32_t kRsDeferred = gpu::kRsComplexFirst - gpu::kRsDeferredFirst;
+    if (std::memcmp(&G<uint8_t>(kRenderState + gpu::kRsDeferredFirst * 4), &g_state.rs[gpu::kRsDeferredFirst],
+                    kRsDeferred * 4))
+        for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) {
+            uint32_t v = R32(kRenderState + i * 4);
+            if (v != g_state.rs[i]) TOUCH(g_state.rs[i]), g_state.rs[i] = v;
+        }
+    for (int s = 0; s < 4; s++) {
+        const uint32_t stage = kTextureState + s * kStageStates * 4;
+        if (!std::memcmp(&G<uint8_t>(stage), g_state.tss[s].data(), gpu::kTssBumpEnvMat00 * 4)) continue;
         for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) {
-            uint32_t v = R32(kTextureState + (s * kStageStates + i) * 4);
+            uint32_t v = R32(stage + i * 4);
             if (v != g_state.tss[s][i]) TOUCH(g_state.tss[s][i]), g_state.tss[s][i] = v;
         }
+    }
 }
 
 float ZScale(const gpu::Surface& zs) {
