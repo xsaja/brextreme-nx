@@ -2367,7 +2367,8 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
             c.pc[0][2], c.pc[0][3]);
     CaptureTextures(s, stages);
     // BREXTREME: the shaders it draws with (their files are written on first use) and each stage's combiner states
-    fprintf(cap_, " | shaders vs_%016llX ps_%016llX", (unsigned long long)k.vs, (unsigned long long)k.ps);
+    fprintf(cap_, " | shaders vs_%016llX ps_%016llX | blendcolor %08X", (unsigned long long)k.vs,
+            (unsigned long long)k.ps, SimpleState(s, kMBlendColor));
     for (int i = 0; i < 4; i++) {
         const auto& t = s.tss[size_t(i)];
         if (t[kTssColorOp] <= 1 && i) break;  // disabled: the stages after it are off too
@@ -2535,6 +2536,13 @@ void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw) {
 void D3D12Backend::SetBlendFactorStencilRef(const State& s) {
     float bf[4];
     Color(SimpleState(s, kMBlendColor), bf);
+    // BREXTREME: D3D12 has no constant alpha factor, its blend factor is read per channel: a draw that blends by the
+    // constant's alpha (0x8003/0x8004) and not its colour takes the alpha in every channel. Bloody Roar Extreme's
+    // shadows multiply the floor by blend colour 0x90000000: by its colour they were black, by its alpha 56 %
+    auto by_alpha = [](uint32_t f) { return f == 0x8003 || f == 0x8004; };
+    auto by_colour = [](uint32_t f) { return f == 0x8001 || f == 0x8002; };
+    uint32_t src = SimpleState(s, kMSrcBlend), dst = SimpleState(s, kMDestBlend);
+    if ((by_alpha(src) || by_alpha(dst)) && !by_colour(src) && !by_colour(dst)) bf[0] = bf[1] = bf[2] = bf[3];
     cl_->OMSetBlendFactor(bf);
     cl_->OMSetStencilRef(SimpleState(s, kMStencilRef) & 0xFF);
 }
