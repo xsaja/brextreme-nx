@@ -32,6 +32,7 @@ struct VOut {
     float4 tc2 : TEXCOORD2;
     float4 tc3 : TEXCOORD3;
     float fogamt : TEXCOORD4;
+    noperspective float zs : TEXCOORD7;  // the depth as the console takes it (BREXTREME_EXACT_DEPTH)
 };
 cbuffer VC : register(b0) { float4 c[192]; };
 cbuffer DC : register(b1) {
@@ -228,6 +229,7 @@ const char* kVsEpilogue = R"(
     q.x = p.x * 2 / surf.x - 1;
     q.y = 1 - p.y * 2 / surf.y;
     q.z = p.z * surf.z;
+    o.zs = q.z;
     q.xyz *= p.w;
     q.w = p.w;
     o.pos = q;
@@ -788,6 +790,7 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
     o.tc2 = oT2;
     o.tc3 = oT3;
     o.fogamt = fogfactor(abs(cp.z));
+    o.zs = cp.z / cp.w;
     return o;
 }
 )";
@@ -802,7 +805,15 @@ std::string PixelHlsl(const PixelKey& k) {
         const char* type = t.shadow ? "Texture2D<float>" : t.kind == kTex3D ? "Texture3D" : t.kind == kTexCube ? "TextureCube" : "Texture2D";
         s += F("%s tex%d : register(t%d);\n%s smp%d : register(s%d);\n", type, i, i, t.shadow ? "SamplerComparisonState" : "SamplerState", i, i);
     }
-    s += F("float4 main(VOut i, bool front : SV_IsFrontFace) : SV_Target {\n");
+    // BREXTREME: BREXTREME_EXACT_DEPTH=1 writes the depth the console would, the program's screen z interpolated
+    // linearly, instead of the rasterizer's after z * w / w (an experiment: yqm's windows fight a layer half a unit
+    // in front of them, far from the camera)
+    static const bool exact_depth = std::getenv("BREXTREME_EXACT_DEPTH") != nullptr;
+    if (exact_depth)
+        s += "float4 main(VOut i, bool front : SV_IsFrontFace, out float depth : SV_Depth) : SV_Target {\n"
+             "    depth = saturate(i.zs);\n";
+    else
+        s += "float4 main(VOut i, bool front : SV_IsFrontFace) : SV_Target {\n";
     s += "    float4 tc0 = i.tc0, tc1 = i.tc1, tc2 = i.tc2, tc3 = i.tc3;\n";
     s += k.two_sided ? "    float4 v0 = front ? i.d0 : i.b0, v1 = front ? i.d1 : i.b1;\n" : "    float4 v0 = i.d0, v1 = i.d1;\n";
     s += "    if (misc.w == 0) v1 = float4(0, 0, 0, 1);\n";
