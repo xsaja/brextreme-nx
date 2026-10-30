@@ -232,6 +232,9 @@ const char* kVsEpilogue = R"(
     o.zs = q.z;
     q.xyz *= p.w;
     q.w = p.w;
+    // BREXTREME: experiment (BREXTREME_NEG_W_DROP): a vertex the program put behind its projection drops its
+    // triangles, instead of clipping into a wedge across the screen (stage 1's black wedges from the shadows)
+    if (negw_drop && p.w < 0) q = asfloat(0x7FC00000u).xxxx;
     o.pos = q;
     o.d0 = saturate(oD0);
     o.d1 = saturate(oD1);
@@ -245,6 +248,12 @@ const char* kVsEpilogue = R"(
     return o;
 }
 )";
+
+// the epilogue, with the experiment's switch as a constant of the shader
+std::string VsEpilogue() {
+    static const bool drop = std::getenv("BREXTREME_NEG_W_DROP") != nullptr;
+    return std::string(drop ? "\n    const bool negw_drop = true;" : "\n    const bool negw_drop = false;") + kVsEpilogue;
+}
 
 const char* kVsPrologue = R"(
     int a0 = 0;
@@ -660,7 +669,7 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs, 
         }
         if (k.f(3, 0, 1)) break;  // last instruction
     }
-    s += kVsEpilogue;
+    s += VsEpilogue();
     return s;
 }
 
@@ -773,7 +782,7 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
         s += "    }\n";
     }
     s += "    oFog = " + v(5, "float4(0,0,0,0)") + ";\n";
-    if (pretransformed) return s + kVsEpilogue;
+    if (pretransformed) return s + VsEpilogue();
     s += R"(
     VOut o;
     // like the pretransformed ones, target sized passes end half a console pixel short of the far edges
