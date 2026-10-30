@@ -2381,10 +2381,9 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
 void D3D12Backend::EndDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c) {
     if (count <= kQuadVertices) CaptureInputs(s, a, c);
     fputc('\n', cap_);
-    ProbeCapture(s);
 }
 
-// BREXTREME: XBE_CAPTURE_PROBE="x,y;x,y" (console pixels): after each captured draw the colour target is read back and
+// BREXTREME: XBE_CAPTURE_PROBE="x,y;x,y" (console pixels): before each captured draw (between draws, as CapStep) the colour target is read back and
 // those pixels go to probe.txt when they change, with the draw that changed them. Slow (a GPU round trip a draw), for
 // a frame where something flickers: which draw paints the pixel, and which paints over it.
 void D3D12Backend::ProbeCapture(const State& s) {
@@ -2400,7 +2399,7 @@ void D3D12Backend::ProbeCapture(const State& s) {
         }
         return v;
     }();
-    if (points.empty() || !bound_rt_ || !bound_rt_->res) return;
+    if (points.empty() || !cap_i_ || !bound_rt_ || !bound_rt_->res) return;
     Target& t = *bound_rt_;
     if (!cap_probe_) {
         cap_probe_ = _wfopen((cap_dir_ / "probe.txt").c_str(), L"w");
@@ -2644,7 +2643,7 @@ void D3D12Backend::DeliverReports() {
 void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
     PerfScope perf_draw{g_perf.draw};
     g_perf.draws++;
-    if (cap_) CapStep(s.rt);
+    if (cap_) ProbeCapture(s), CapStep(s.rt);
     if (DepthCopy(s)) return;
     DrawEnd draw_end{ext_};
     if (ext_) ext_->BeginDraw(s);
@@ -2958,6 +2957,7 @@ void D3D12Backend::ResizeSwap() {
 }
 
 void D3D12Backend::FinishCapture(const Surface& front) {
+    ProbeCapture({});
     CapStep(Surface{});
     if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
     for (auto& t : cap_tex_) {
