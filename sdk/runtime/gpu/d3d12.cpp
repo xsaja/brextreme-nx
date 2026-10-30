@@ -1594,7 +1594,10 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
     d.RasterizerState.FrontCounterClockwise = k.ccw;
     d.RasterizerState.DepthBias = k.zbias;
     d.RasterizerState.SlopeScaledDepthBias = k.zslope;
-    d.RasterizerState.DepthClipEnable = TRUE;
+    // BREXTREME: experiment (BREXTREME_DEPTH_CLAMP): depth past the far plane clamped instead of clipped (stage 1's
+    // sky dome has wedge shaped holes the clear color shows through)
+    static const bool depth_clamp = std::getenv("BREXTREME_DEPTH_CLAMP") != nullptr;
+    d.RasterizerState.DepthClipEnable = depth_clamp ? FALSE : TRUE;
     FillDepthStencilDesc(k, d.DepthStencilState);
     d.PrimitiveTopologyType = TopologyType(k.topo);
     d.NumRenderTargets = k.has_rt ? 1 : 0;
