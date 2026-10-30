@@ -2478,7 +2478,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (need < kUploadSize / 4 && CurrentFrame().used + need > kUploadSize) Submit(true, false);
     GuestExtent size;
     SurfaceSize(draw_rt_ ? s.rt : s.zs, size.w, size.h);
-    DrawConstants c{};
+    DrawConstants c;
+    const size_t cbytes = gpu::DrawConstantBytes(sh.fixed_transform);
+    std::memset(&c, 0, cbytes);
     FillSurfaceConstants(s, size, c);
     // STREET: a point list is flagged in surf.w with the target's scale (d3d12.cpp PointScale)
     if (a.topology == Topology::Points) {
@@ -2493,7 +2495,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         FillLightConstants(s, sh.fk, c);
     }
     Alloc vc = ConstantsReused(last_vsc_, s.vsc.data(), sizeof(s.vsc));
-    Alloc dc = ConstantsReused(last_dc_, &c, sizeof(c));
+    Alloc dc = ConstantsReused(last_dc_, &c, cbytes);
     VkBuffer vbufs[16];
     VkDeviceSize voffs[16];
     for (uint32_t i = 0; i < a.buffer_count; i++) {

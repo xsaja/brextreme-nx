@@ -823,9 +823,10 @@ Upload DekoBackend::ConstantsReused(LastConstants& last, const void* data, size_
         const_reused_++;
         return last.at;
     }
+    // BREXTREME: with a generation a new one means a state change wrote different bytes (the title thread sends only
+    // what differs), so they are uploaded without a compare and without keeping a copy to compare with
     if (gpu::g_reuse_constants.load(std::memory_order_relaxed) && last.gen == upload_gen_ && last.bytes == bytes &&
-        !std::memcmp(last.data.data(), data, bytes)) {
-        last.state_gen = state_gen;
+        !state_gen && last.data.size() == bytes && !std::memcmp(last.data.data(), data, bytes)) {
         const_reused_++;
         return last.at;
     }
@@ -836,7 +837,8 @@ Upload DekoBackend::ConstantsReused(LastConstants& last, const void* data, size_
     last.state_gen = state_gen;
     last.bytes = bytes;
     last.at = u;
-    last.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + bytes);
+    if (state_gen) last.data.clear();
+    else last.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + bytes);
     return u;
 }
 
@@ -1708,7 +1710,9 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
 
     GuestExtent size;
     SurfaceSize(draw_rt_ ? s.rt : s.zs, size.w, size.h);
-    DrawConstants c{};
+    DrawConstants c;
+    const size_t cbytes = gpu::DrawConstantBytes(sh.fixed_transform);
+    std::memset(&c, 0, cbytes);
     FillSurfaceConstants(s, size, c);
     if (a.topology == Topology::Points) {
         const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;
@@ -1728,7 +1732,7 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     if (core_.UploadFree() < need) Submit(false);
     Upload vc = ConstantsReused(last_vsc_, s.vsc.data(), sizeof(s.vsc),
                                 gpu::g_vsc_generation_valid ? gpu::g_vsc_generation : 0);
-    Upload dc = ConstantsReused(last_dc_, &c, sizeof(c));
+    Upload dc = ConstantsReused(last_dc_, &c, cbytes);
     DkGpuAddr vbuf[16];
     for (uint32_t i = 0; i < a.buffer_count; i++) {
         const VertexBuffer& b = a.buffers[i];

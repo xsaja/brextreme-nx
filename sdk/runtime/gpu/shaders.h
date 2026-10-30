@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -97,5 +98,11 @@ struct DrawConstants {
     float amb[4];        // D3DRS_AMBIENT
     float lt[8][7][4];   // per light: diffuse, specular, ambient, position range, direction falloff, attenuation, cos theta/2 phi/2
 };
+
+// BREXTREME: what a draw's shaders read of DrawConstants: without the fixed function transform only the fields
+// before wv (704 of 2080 bytes), so the rest is neither cleared, compared nor uploaded
+inline size_t DrawConstantBytes(bool fixed_transform) {
+    return fixed_transform ? sizeof(DrawConstants) : offsetof(DrawConstants, wv);
+}
 
 }  // namespace gpu
