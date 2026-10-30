@@ -2330,7 +2330,7 @@ void D3D12Backend::CaptureInputs(const State& s, const Assembled& a, const DrawC
     for (unsigned b = 0; b < a.buffer_count; b++) {
         const auto& vb = a.buffers[b];
         fprintf(cap_, "\n     raw buffer %u stride=%u bytes=%u:", b, vb.stride, vb.bytes);
-        for (unsigned off = 0; off + 4 <= std::min(vb.bytes, vb.stride * 4); off += 4) {
+        for (unsigned off = 0; off + 4 <= std::min(vb.bytes, vb.stride * 256); off += 4) {
             uint32_t word; float value;
             std::memcpy(&word, vb.src + off, 4); std::memcpy(&value, &word, 4);
             fprintf(cap_, " %08X(%g)", word, value);
