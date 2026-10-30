@@ -2393,7 +2393,13 @@ void D3D12Backend::EndDrawCapture(const State& s, const Assembled& a, uint32_t c
             }
         return v;
     }();
-    if (count <= kQuadVertices || std::find(listed.begin(), listed.end(), cap_i_ - 1) != listed.end())
+    // and XBE_CAPTURE_VS="B0101461" the inputs of every draw with that vertex shader handle
+    static const uint32_t vs_listed = [] {
+        const char* e = std::getenv("XBE_CAPTURE_VS");
+        return e ? uint32_t(std::strtoul(e, nullptr, 16)) : 0u;
+    }();
+    if (count <= kQuadVertices || (vs_listed && s.vs_handle == vs_listed) ||
+        std::find(listed.begin(), listed.end(), cap_i_ - 1) != listed.end())
         CaptureInputs(s, a, c);
     fputc('\n', cap_);
 }
