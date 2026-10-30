@@ -521,6 +521,7 @@ private:
                      const DrawTextures& stages);
     void CaptureTextures(const State& s, const DrawTextures& stages);
     void EndDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c);
+    void ProbeCapture(const State& s);
     void CaptureInputs(const State& s, const Assembled& a, const DrawConstants& c);
     void CaptureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk);
     void CaptureShader(const char* kind, uint64_t key, const std::string& src);
@@ -669,6 +670,8 @@ private:
     FILE* cap_ = nullptr;
     std::filesystem::path cap_dir_;
     uint32_t cap_i_ = 0;
+    FILE* cap_probe_ = nullptr;  // XBE_CAPTURE_PROBE
+    std::vector<uint64_t> cap_probe_last_;
     uint32_t cap_rt_ = 0;
     std::unordered_set<uint32_t> cap_seen_;
     std::unordered_set<uint64_t> cap_sh_;
@@ -2378,6 +2381,45 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
 void D3D12Backend::EndDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c) {
     if (count <= kQuadVertices) CaptureInputs(s, a, c);
     fputc('\n', cap_);
+    ProbeCapture(s);
+}
+
+// BREXTREME: XBE_CAPTURE_PROBE="x,y;x,y" (console pixels): after each captured draw the colour target is read back and
+// those pixels go to probe.txt when they change, with the draw that changed them. Slow (a GPU round trip a draw), for
+// a frame where something flickers: which draw paints the pixel, and which paints over it.
+void D3D12Backend::ProbeCapture(const State& s) {
+    static const std::vector<std::pair<uint32_t, uint32_t>> points = [] {
+        std::vector<std::pair<uint32_t, uint32_t>> v;
+        if (const char* e = std::getenv("XBE_CAPTURE_PROBE")) {
+            unsigned x, y;
+            int n = 0;
+            for (const char* p = e; std::sscanf(p, "%u,%u%n", &x, &y, &n) == 2; p += n) {
+                v.push_back({x, y});
+                while (p[n] == ';' || p[n] == ' ') n++;
+            }
+        }
+        return v;
+    }();
+    if (points.empty() || !bound_rt_ || !bound_rt_->res) return;
+    Target& t = *bound_rt_;
+    if (!cap_probe_) {
+        cap_probe_ = _wfopen((cap_dir_ / "probe.txt").c_str(), L"w");
+        cap_probe_last_.assign(points.size(), ~0ull);
+        if (!cap_probe_) return;
+    }
+    ComPtr<ID3D12Resource> down = Shrink(t.res.Get(), t.state, t.fmt, t.gw, t.gh, {.mul = t.range});
+    std::vector<uint8_t> px;
+    if (!down || !ReadBack(down.Get(), t.gw, t.gh, px)) return;
+    for (size_t i = 0; i < points.size(); i++) {
+        auto [x, y] = points[i];
+        if (x >= t.gw || y >= t.gh) continue;
+        uint32_t bgra;
+        std::memcpy(&bgra, px.data() + (size_t(y) * t.gw + x) * 4, 4);
+        uint64_t key = uint64_t(t.data) << 32 | bgra;
+        if (key == cap_probe_last_[i]) continue;
+        cap_probe_last_[i] = key;
+        fprintf(cap_probe_, "%04u rt %08X p%zu (%u,%u) BGRA %08X\n", cap_i_ - 1, t.data, i, x, y, bgra);
+    }
 }
 
 // each shader once, as translated
@@ -2926,6 +2968,7 @@ void D3D12Backend::FinishCapture(const Surface& front) {
     }
     fclose(cap_);
     cap_ = nullptr;
+    if (cap_probe_) fclose(cap_probe_), cap_probe_ = nullptr;
     cap_tex_.clear();
     LOGI("d3d12: frame captured to %s", cap_dir_.string().c_str());
 }
