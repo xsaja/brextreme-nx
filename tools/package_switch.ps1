@@ -1,10 +1,11 @@
 # Builds switch_sd\switch\brextreme-nx\ beside the repo: brextreme.nro, the default settings, LICENSES.txt and an empty game\
 # folder for the player's own files. Nothing of the game goes in: the player copies those.
-# package_switch.ps1  (run tools/make_licenses.py first when a license changes)
+# package_switch.ps1 [-Build build-switch-pgo]  (run tools/make_licenses.py first when a license changes)
+param([string]$Build = 'build-switch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'switch_sd\switch\brextreme-nx'
-$nro = Join-Path $root 'build-switch\brextreme.nro'
+$nro = Join-Path $root "$Build\brextreme.nro"
 if (-not (Test-Path $nro)) { throw "No ${nro}: build it first (switch/build.sh)" }
 # only the package's own files are replaced: anything else there (a tester's logs copied back, say) stays
 New-Item -ItemType Directory -Force (Join-Path $out 'game') | Out-Null

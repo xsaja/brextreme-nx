@@ -111,6 +111,20 @@ if(HAVE_GEN)
     target_include_directories(brextreme PRIVATE ${HOST_INCLUDES})
     target_include_directories(brextreme SYSTEM PRIVATE ${THIRD}/imgui)
     target_compile_options(brextreme PRIVATE ${HOST_OPTIONS})
+    # PGO (sa2-nx's CPU rounds): "generate" builds an instrumented NRO in build-switch-pgo (switch/build.sh PGO=generate)
+    # whose counters go to the SD (pgo.cpp); tools/pgo_merge.ps1 makes the .gcda files of build-switch from them;
+    # "use" builds build-switch with them. Value profiles stay off: their counters are not thread safe and allocate.
+    # Functions the session never ran keep their normal optimisation (-fprofile-partial-training)
+    set(BREXTREME_PGO "off" CACHE STRING "off, generate or use")
+    if(BREXTREME_PGO STREQUAL "generate")
+        target_compile_options(brextreme PRIVATE -fprofile-generate -fno-profile-values -fprofile-update=single
+            -fprofile-info-section=gcov_info)
+        target_compile_definitions(brextreme PRIVATE BREXTREME_PGO_GENERATE)
+        target_link_options(brextreme PRIVATE -fprofile-generate)
+    elseif(BREXTREME_PGO STREQUAL "use")
+        target_compile_options(brextreme PRIVATE -fprofile-use -fno-profile-values -fprofile-partial-training
+            -Wno-missing-profile)
+    endif()
     # NVK, linked statically as BLACK-NX-PORT does; its own (HLSL-less) glslang is left out. mesa-switch's unified
     # install (26.2.4) has libvulkan.a beside the parts it may still need (libnvk.a, libnak_rs.a with NAK's Rust code,
     # libnil.a...): all of them in one group, but the OpenGL ones; an older build's .rlib files too

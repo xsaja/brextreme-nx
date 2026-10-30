@@ -397,6 +397,7 @@ int main(int, char**) {
     app::LogSystem();
     host::ApplyClocks();
     if (g_profile) host::StartProfiler();
+    host::PgoStart();
 
     if (!TitleMode()) {
         Fatal("Bloody Roar Extreme necesita el modo titulo. Abre hbmenu manteniendo R mientras inicias cualquier "
@@ -448,6 +449,7 @@ int main(int, char**) {
             host::ApplyClocks();  // the system set its own for the new mode
         }
         host::WatchClocks();
+        host::PgoDump(false);
         // the output follows ReverseNX-RT's pick when there is one (no event for it: asked every 100 ms)
         bool docked = host::OverlaysDocked(m == AppletOperationMode_Console);
         if (docked != g_docked) {
@@ -458,6 +460,7 @@ int main(int, char**) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+    host::PgoDump(true);
     host::RestoreClocks();
     logx::Flush();
     kernel::Shutdown(0);

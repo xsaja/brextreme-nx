@@ -34,6 +34,9 @@ void RestoreClocks();  // the system's clocks back
 void WatchClocks();    // from the main loop: the asked clocks set again if something changed them
 // core_layout in the settings: brextreme_place_thread (cores.cpp) pins the title, render and other threads
 bool CoreLayout();
+// BREXTREME_PGO=generate builds only (pgo.cpp): the profile streams on the SD; nothing in other builds
+void PgoStart();
+void PgoDump(bool now);  // now = false: only when a minute has gone by since the last
 // profile = true in the settings: samples the busy threads into logs/prof.bin (profiler.cpp)
 void StartProfiler();
 // the console's overlays through SaltyNX (overlays.cpp): FPS and resolution for Status Monitor / Horizon OC Monitor,
