@@ -133,6 +133,7 @@ uint64_t Ns(Clock::time_point t) { return uint64_t(std::chrono::duration_cast<st
 
 #ifdef __SWITCH__
 extern "C" void brextreme_profile_thread(const char* name) __attribute__((weak));  // switch/profiler.cpp
+extern "C" void brextreme_place_thread(int role) __attribute__((weak));  // switch/cores.cpp
 #endif
 
 class Threaded final : public Backend {
@@ -249,6 +250,11 @@ public:
     }
 
     void Present(const Surface& front) override {
+#ifdef __SWITCH__
+        // the thread that presents is the title thread: its own core from the first frame on
+        if (!placed_title_ && brextreme_place_thread) brextreme_place_thread(0);
+        placed_title_ = true;
+#endif
         auto t = Clock::now();
         Cmd c{Op::Present};
         c.s1 = front;
@@ -536,6 +542,7 @@ private:
             set(GetCurrentThread(), L"render");
 #else
         if (brextreme_profile_thread) brextreme_profile_thread("render");
+        if (brextreme_place_thread) brextreme_place_thread(1);
 #endif
         for (;;) {
             Batch* b;
@@ -667,6 +674,7 @@ private:
 
     std::mutex m_;
     std::condition_variable cv_, done_cv_;
+    bool placed_title_ = false;
     std::deque<Batch*> queue_;
     std::vector<Batch*> free_;
     std::atomic<uint64_t> done_{0};

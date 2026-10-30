@@ -13,6 +13,7 @@
 
 #include "audio/audio.h"
 #include "core/log.h"
+#include "host.h"
 
 namespace audio {
 
@@ -32,6 +33,7 @@ void ToPcm(const float* in, int16_t* out) {
 }
 
 void Run(std::function<void(float*, uint32_t)> render) {
+    brextreme_place_thread(2);
     std::vector<float> mix(size_t(kBlock) * 2);
     while (!g_stop) {
         for (int i = 0; i < kBuffers; i++) {

@@ -98,9 +98,11 @@ target_compile_options(brextreme_host_check PRIVATE ${HOST_OPTIONS})
 target_link_libraries(brextreme_host_check PRIVATE tomlplusplus::tomlplusplus)
 
 if(HAVE_GEN)
-    # the recompiled code without FMA, so its float results match the console's
+    # the recompiled code without FMA, so its float results match the console's. No frame pointer (2955 of its 3620
+    # functions set one up for nothing; C++ unwinding uses the CFI tables) and no errno check after each sqrt (148
+    # calls; nothing reads errno): sa2-nx's CPU rounds, same results
     set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS
-        "-O2;-w;-fno-strict-aliasing;-fsigned-char;-ffp-contract=off")
+        "-O2;-w;-fno-strict-aliasing;-fsigned-char;-ffp-contract=off;-fomit-frame-pointer;-fno-math-errno")
     add_executable(brextreme ${HOST_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES} ${HOST}/switch_elf_stubs.c)
     add_dependencies(brextreme build_stamp)
     # explicit edge: ninja did not rebuild main.cpp on a new stamp through the depfile alone

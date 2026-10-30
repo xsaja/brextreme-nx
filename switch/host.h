@@ -3,6 +3,9 @@
 // from BLACK-NX-PORT's switch/host.h, without Black-Android's touch, gyro and options menu.
 #include <cstdint>
 
+// cores.cpp: the calling thread pinned by its role (0 title, 1 render, 2 other) when core_layout is on
+extern "C" void brextreme_place_thread(int role);
+
 namespace host {
 
 // the default NWindow of the applet (vulkan.cpp makes its surface on it)
@@ -29,6 +32,8 @@ uint32_t ClockWanted(const char* name);
 void ApplyClocks();    // at start and after each docked/handheld change
 void RestoreClocks();  // the system's clocks back
 void WatchClocks();    // from the main loop: the asked clocks set again if something changed them
+// core_layout in the settings: brextreme_place_thread (cores.cpp) pins the title, render and other threads
+bool CoreLayout();
 // profile = true in the settings: samples the busy threads into logs/prof.bin (profiler.cpp)
 void StartProfiler();
 // the console's overlays through SaltyNX (overlays.cpp): FPS and resolution for Status Monitor / Horizon OC Monitor,

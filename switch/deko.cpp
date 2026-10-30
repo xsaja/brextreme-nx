@@ -374,7 +374,10 @@ private:
         bool done;
         std::string log;
     };
-    static void Run(void* self) { static_cast<Compiler*>(self)->Loop(); }
+    static void Run(void* self) {
+        brextreme_place_thread(2);
+        static_cast<Compiler*>(self)->Loop();
+    }
     void Loop() {
         uam::init(true);
         for (;;) {

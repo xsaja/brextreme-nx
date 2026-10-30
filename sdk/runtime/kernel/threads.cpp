@@ -86,6 +86,7 @@ void MarkExited(Thread& t, uint32_t code) {
 
 #ifdef __SWITCH__
 extern "C" void brextreme_profile_thread(const char* name) __attribute__((weak));
+extern "C" void brextreme_place_thread(int role) __attribute__((weak));  // switch/cores.cpp
 #endif
 
 void NameHostThread(const char* name) {
@@ -100,6 +101,7 @@ void NameHostThread(const char* name) {
 #elif defined(__SWITCH__)
     // newlib has no pthread_setname_np; the Switch layer's profiler keeps the name and handle (switch/profiler.cpp)
     if (brextreme_profile_thread) brextreme_profile_thread(name);
+    if (brextreme_place_thread) brextreme_place_thread(2);  // off the title thread's core; it moves itself back
 #else
     pthread_setname_np(pthread_self(), name);
 #endif

@@ -32,7 +32,11 @@ state_tracking = true
 
 # For development: true records every millisecond which function the game is running, into logs/prof.bin.
 # It costs some performance: leave it false to play.
-profile = false
+profile = true
+
+# true (default): the game's main thread gets a CPU core of its own (the render thread another, the rest the third).
+# If the game stutters or freezes where it did not before, try false.
+core_layout = true
 
 # "vsync" (default): with vsync on and fps_cap 60, the screen paces the game (smoother: a slow frame now and then is
 # hidden by the frames already queued). "timer": the game also waits on its own 60 Hz clock (the older builds).
