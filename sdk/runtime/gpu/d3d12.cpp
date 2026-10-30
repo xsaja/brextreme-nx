@@ -2363,6 +2363,15 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
             k.src, k.dst, k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1],
             c.pc[0][2], c.pc[0][3]);
     CaptureTextures(s, stages);
+    // BREXTREME: the shaders it draws with (their files are written on first use) and each stage's combiner states
+    fprintf(cap_, " | shaders vs_%016llX ps_%016llX", (unsigned long long)k.vs, (unsigned long long)k.ps);
+    for (int i = 0; i < 4; i++) {
+        const auto& t = s.tss[size_t(i)];
+        if (t[kTssColorOp] <= 1 && i) break;  // disabled: the stages after it are off too
+        fprintf(cap_, " | s%d op %X %X %X %X aop %X %X %X %X res %X tci %X ttf %X", i, t[kTssColorOp], t[kTssColorArg0],
+                t[kTssColorArg1], t[kTssColorArg2], t[kTssAlphaOp], t[kTssAlphaArg0], t[kTssAlphaArg1],
+                t[kTssAlphaArg2], t[kTssResultArg], t[kTssTexCoordIndex], t[kTssTextureTransformFlags]);
+    }
 }
 
 // small draws: their inputs and constants; then ends the draw's line
@@ -2399,7 +2408,13 @@ D3D12_SRV_DIMENSION NullViewDimension(uint8_t kind) {
 // pixel centres sample such a quad from its first texel to half a texel short of its far edge; upscaled, the far
 // edge's last half texel is drawn too, and wrapped it blends in the opposite edge (thin dark lines on HUD sprites).
 // Clamped, it takes the edge texel instead, which a wrapped texture used once over 0..1 has there anyway.
-bool UnitTexcoords(const Assembled& a) {
+bool UnitTexcoords(const State& s, const Assembled& a) {
+    // BREXTREME: only coordinates that reach the sampler as the vertices hold them: a vertex program, a texture
+    // matrix or generated coordinates scale them past 1 (Bloody Roar Extreme's cathedral floor: a program times 12,
+    // so its tiles clamped to one flat colour)
+    if ((s.vs_handle & 1) && s.vs && !s.vs->program.empty()) return false;
+    for (const auto& t : s.tss)
+        if ((t[kTssTextureTransformFlags] & 0xFF) || (t[kTssTexCoordIndex] & 0xFFFF0000)) return false;
     constexpr float kLo = -1e-4f;
     constexpr float kHi = 1.0001f;
     constexpr uint32_t kSmallDrawVertices = 4096;  // most vertices a small draw has
@@ -2432,7 +2447,7 @@ void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a
         dev_->CreateShaderResourceView(stages.res[i], &sv, Cpu(srv_heap_.Get(), slot + i, srv_inc_));
     }
     cl_->SetGraphicsRootDescriptorTable(2, Gpu(srv_heap_.Get(), slot, srv_inc_));
-    uint32_t samplers = EnsureStageSamplers(s, stages, UnitTexcoords(a));
+    uint32_t samplers = EnsureStageSamplers(s, stages, UnitTexcoords(s, a));
     cl_->SetGraphicsRootDescriptorTable(3, Gpu(smp_heap_.Get(), samplers, smp_inc_));
 }
 

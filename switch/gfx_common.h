@@ -161,7 +161,13 @@ std::string PointsHlsl(const std::string& src) {
     return out + "\nVOut main_points(" + type + " i, out float psize : PSIZE) { psize = 1; return vs_body(i); }\n";
 }
 
-bool UnitTexcoords(const Assembled& a) {
+bool UnitTexcoords(const State& s, const Assembled& a) {
+    // BREXTREME: only coordinates that reach the sampler as the vertices hold them: a vertex program, a texture
+    // matrix or generated coordinates scale them past 1 (Bloody Roar Extreme's cathedral floor: a program times 12,
+    // so its tiles clamped to one flat colour)
+    if ((s.vs_handle & 1) && s.vs && !s.vs->program.empty()) return false;
+    for (const auto& t : s.tss)
+        if ((t[kTssTextureTransformFlags] & 0xFF) || (t[kTssTexCoordIndex] & 0xFFFF0000)) return false;
     constexpr float kLo = -1e-4f, kHi = 1.0001f;
     constexpr uint32_t kSmallDrawVertices = 4096;
     if (!a.vertices.empty() || !a.vertex_count || a.vertex_count > kSmallDrawVertices) return false;

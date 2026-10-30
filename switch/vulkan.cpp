@@ -2507,7 +2507,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         std::memcpy(ib.cpu, a.index_src, ibytes);
     }
     phase(kPhUpload);
-    bool clamp = AnyStageWraps(s) && UnitTexcoords(a);
+    bool clamp = AnyStageWraps(s) && UnitTexcoords(s, a);
     VkSampler samplers[4];
     for (int i = 0; i < 4; i++) samplers[i] = StageSampler(s, i, stages, clamp);
     VkDescriptorSet set = Set(stages.view, samplers);

@@ -1743,7 +1743,7 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
         upload_bytes_ += ibytes;
     }
     phase(kPhUpload);
-    bool clamp = AnyStageWraps(s) && UnitTexcoords(a);
+    bool clamp = AnyStageWraps(s) && UnitTexcoords(s, a);
     DkResHandle tex[4];
     for (int i = 0; i < 4; i++) tex[i] = dkMakeTextureHandle(stages.view[i], StageSampler(s, i, stages, clamp));
     phase(kPhSets);
