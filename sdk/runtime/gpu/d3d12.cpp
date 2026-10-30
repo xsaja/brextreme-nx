@@ -2367,8 +2367,10 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
             c.pc[0][2], c.pc[0][3]);
     CaptureTextures(s, stages);
     // BREXTREME: the shaders it draws with (their files are written on first use) and each stage's combiner states
-    fprintf(cap_, " | shaders vs_%016llX ps_%016llX | blendcolor %08X", (unsigned long long)k.vs,
-            (unsigned long long)k.ps, SimpleState(s, kMBlendColor));
+    fprintf(cap_, " | shaders vs_%016llX ps_%016llX | blendcolor %08X | fog %u mode %u start %g end %g density %g color %08X",
+            (unsigned long long)k.vs, (unsigned long long)k.ps, SimpleState(s, kMBlendColor), s.rs[kRsFogEnable],
+            s.rs[kRsFogTableMode], Bits(s.rs[kRsFogStart]), Bits(s.rs[kRsFogEnd]), Bits(s.rs[kRsFogDensity]),
+            s.rs[kRsFogColor]);
     for (int i = 0; i < 4; i++) {
         const auto& t = s.tss[size_t(i)];
         if (t[kTssColorOp] <= 1 && i) break;  // disabled: the stages after it are off too
