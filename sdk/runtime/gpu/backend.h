@@ -76,7 +76,7 @@ inline std::atomic<uint32_t> g_render_spin_us{0};
 // STREET (performance): copy each draw's vertices when it is recorded and skip the per-draw wait for the render thread
 // (draws too big to copy, or on memory that is not there, still wait). Off: the wait on every draw, as validated on
 // Windows. The Switch reads draw_copy from its settings; elsewhere BREXTREME_DRAW_COPY=1 turns it on.
-inline std::atomic<bool> g_draw_copy{false};
+inline std::atomic<bool> g_draw_copy{true};
 inline std::atomic<uint64_t> g_perf_copied{0}, g_perf_copied_bytes{0};
 
 // STREET (performance): a draw whose constants equal the previous draw's in the same upload ring reuses that upload

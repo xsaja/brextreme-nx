@@ -170,9 +170,10 @@ public:
             c.d = 1;
             c.data = Put(indices, size_t(count) * 2);
         }
-        // STREET: the vertices taken now, so the title may reuse their memory at once (BREXTREME_DRAW_COPY=1 off the Switch)
+        // STREET: the vertices taken now, so the title may reuse their memory at once. BREXTREME: on by default on the
+        // PC too (17 fps without it in a fight: every draw waited for the render thread); BREXTREME_DRAW_COPY=0 turns it off
         static const bool env_copy = [] {
-            if (std::getenv("BREXTREME_DRAW_COPY")) g_draw_copy = true;
+            if (const char* v = std::getenv("BREXTREME_DRAW_COPY")) g_draw_copy = std::strcmp(v, "0") != 0;
             return true;
         }();
         (void)env_copy;
