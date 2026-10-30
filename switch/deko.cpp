@@ -1613,6 +1613,8 @@ void DekoBackend::BindState(const State& s, const Assembled& a, const DrawShader
     rs.cullMode = k.cull ? DkFace_Back : DkFace_None;
     rs.frontFace = k.ccw ? DkFrontFace_CCW : DkFrontFace_CW;
     rs.provokingVertex = DkProvokingVertex_First;
+    // BREXTREME: depth clamped, not clipped (see d3d12.cpp: stage 1's sky dome)
+    rs.depthClampEnable = 1;
     if (draw_ds_ && a.topology == Topology::Triangles && SimpleState(s, kMSolidOffsetEnable)) {
         float bias = float(std::lround(Bits(SimpleState(s, kMDepthOffset)) * kDepth24Max / s.zscale));
         float slope = Bits(SimpleState(s, kMSlopeScale)) * float(draw_ds_->w) / draw_ds_->gw;
