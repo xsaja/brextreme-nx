@@ -2379,7 +2379,21 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
 
 // small draws: their inputs and constants; then ends the draw's line
 void D3D12Backend::EndDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c) {
-    if (count <= kQuadVertices) CaptureInputs(s, a, c);
+    // BREXTREME: XBE_CAPTURE_DRAWS="310,1361" also writes those draws' inputs, whatever their size
+    static const std::vector<uint32_t> listed = [] {
+        std::vector<uint32_t> v;
+        if (const char* e = std::getenv("XBE_CAPTURE_DRAWS"))
+            for (const char* p = e; *p;) {
+                char* end;
+                unsigned long n = std::strtoul(p, &end, 10);
+                if (end == p) break;
+                v.push_back(uint32_t(n));
+                p = *end ? end + 1 : end;
+            }
+        return v;
+    }();
+    if (count <= kQuadVertices || std::find(listed.begin(), listed.end(), cap_i_ - 1) != listed.end())
+        CaptureInputs(s, a, c);
     fputc('\n', cap_);
 }
 
