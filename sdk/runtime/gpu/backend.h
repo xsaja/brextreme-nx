@@ -87,6 +87,10 @@ inline std::atomic<bool> g_reuse_constants{false};
 // backend feeds it; a backend called directly must compare)
 inline uint64_t g_vsc_generation = 1;
 inline bool g_vsc_generation_valid = false;
+// BREXTREME (performance): the same for every other state change but the vertex streams (and a new vertex or pixel
+// shader): a draw with the same generation, targets and shader kind as the last has its DrawConstants. Most of this
+// game's draws change only bones and vertex buffers. Valid with g_vsc_generation_valid.
+inline uint64_t g_state_generation = 1;
 
 // F3: save the next frame, every draw and target, under diag::CaptureDir
 inline std::atomic<bool> g_capture{false};

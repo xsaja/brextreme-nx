@@ -585,15 +585,20 @@ private:
                 uint8_t* s = reinterpret_cast<uint8_t*>(&state_);
                 static const size_t vsc_at = size_t(reinterpret_cast<const uint8_t*>(&state_.vsc) - s),
                                     vsc_end = vsc_at + sizeof(state_.vsc);
-                bool vsc_changed = false;
+                static const size_t streams_at = size_t(reinterpret_cast<const uint8_t*>(&state_.streams) - s),
+                                    streams_end = streams_at + sizeof(state_.streams);
+                bool vsc_changed = false, other_changed = c.vs >= 0 || c.ps >= 0;
                 for (const uint8_t* p = data; p < data + c.size;) {
                     uint32_t head[2];
                     std::memcpy(head, p, 8);
                     std::memcpy(s + head[0], p + 8, head[1]);
-                    vsc_changed |= head[0] < vsc_end && head[0] + head[1] > vsc_at;
+                    const size_t lo = head[0], hi = lo + head[1];
+                    vsc_changed |= lo < vsc_end && hi > vsc_at;
+                    other_changed |= !(lo >= vsc_at && hi <= vsc_end) && !(lo >= streams_at && hi <= streams_end);
                     p += 8 + head[1];
                 }
                 if (vsc_changed) g_vsc_generation++;
+                if (other_changed) g_state_generation++;
                 if (c.vs >= 0) state_.vs = b.vs[size_t(c.vs)];
                 if (c.ps >= 0) state_.ps = b.ps[size_t(c.ps)];
                 break;

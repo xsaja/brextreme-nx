@@ -712,6 +712,14 @@ private:
         Alloc at{};
         std::vector<uint8_t> data;
     } last_vsc_, last_dc_;
+    // what last_dc_ was built from (Draw): g_state_generation (0 = not known), targets, point list, fixed transform
+    struct DcKey {
+        uint64_t gen = 0;
+        const void* rt = nullptr;
+        const void* ds = nullptr;
+        bool points = false, fixed = false;
+        bool operator==(const DcKey&) const = default;
+    } last_dc_key_;
     uint64_t const_reused_ = 0, const_uploaded_ = 0;
     Alloc ConstantsReused(LastConstants& last, const void* data, size_t bytes);
     uint32_t Slot(const Frame& f) const { return uint32_t(&f - frames_); }
@@ -2478,24 +2486,39 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (need < kUploadSize / 4 && CurrentFrame().used + need > kUploadSize) Submit(true, false);
     GuestExtent size;
     SurfaceSize(draw_rt_ ? s.rt : s.zs, size.w, size.h);
+    // BREXTREME: no state change but bones and vertex buffers since the last draw, same targets and shader kind: its
+    // DrawConstants, still in the ring, without building them again (deko.cpp)
+    const DcKey dkey{gpu::g_vsc_generation_valid ? gpu::g_state_generation : 0, draw_rt_, draw_ds_,
+                     a.topology == Topology::Points, sh.fixed_transform};
+    const bool dc_same = dkey.gen && dkey == last_dc_key_ && last_dc_.gen == upload_gen_ &&
+                         gpu::g_reuse_constants.load(std::memory_order_relaxed);
     DrawConstants c;
     const size_t cbytes = gpu::DrawConstantBytes(sh.fixed_transform);
-    std::memset(&c, 0, cbytes);
-    FillSurfaceConstants(s, size, c);
-    // STREET: a point list is flagged in surf.w with the target's scale (d3d12.cpp PointScale)
-    if (a.topology == Topology::Points) {
-        const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;
-        c.surf[3] = pt && pt->gw ? float(pt->w) / float(pt->gw) : 1.0f;
-    }
-    FillFogConstants(s, c);
-    FillCombinerConstants(s, c);
-    FillTextureConstants(s, stages, c);
-    if (sh.fixed_transform) {
-        FillTransformConstants(s, size, c);
-        FillLightConstants(s, sh.fk, c);
+    if (!dc_same) {
+        std::memset(&c, 0, cbytes);
+        FillSurfaceConstants(s, size, c);
+        // STREET: a point list is flagged in surf.w with the target's scale (d3d12.cpp PointScale)
+        if (a.topology == Topology::Points) {
+            const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;
+            c.surf[3] = pt && pt->gw ? float(pt->w) / float(pt->gw) : 1.0f;
+        }
+        FillFogConstants(s, c);
+        FillCombinerConstants(s, c);
+        FillTextureConstants(s, stages, c);
+        if (sh.fixed_transform) {
+            FillTransformConstants(s, size, c);
+            FillLightConstants(s, sh.fk, c);
+        }
     }
     Alloc vc = ConstantsReused(last_vsc_, s.vsc.data(), sizeof(s.vsc));
-    Alloc dc = ConstantsReused(last_dc_, &c, cbytes);
+    Alloc dc{};
+    if (dc_same) {
+        const_reused_++;
+        dc = last_dc_.at;
+    } else {
+        dc = ConstantsReused(last_dc_, &c, cbytes);
+        last_dc_key_ = dkey;
+    }
     VkBuffer vbufs[16];
     VkDeviceSize voffs[16];
     for (uint32_t i = 0; i < a.buffer_count; i++) {

@@ -450,6 +450,14 @@ private:
         Upload at{};
         std::vector<uint8_t> data;
     } last_vsc_, last_dc_;
+    // what last_dc_ was built from (Draw): g_state_generation (0 = not known), targets, point list, fixed transform
+    struct DcKey {
+        uint64_t gen = 0;
+        const void* rt = nullptr;
+        const void* ds = nullptr;
+        bool points = false, fixed = false;
+        bool operator==(const DcKey&) const = default;
+    } last_dc_key_;
     Upload ConstantsReused(LastConstants& last, const void* data, size_t bytes, uint64_t state_gen = 0);
 
     // command recording
@@ -1708,31 +1716,46 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     if (!sh.vs || !sh.ps) return;
     phase(kPhShaders);
 
+    // everything uploaded before the targets are bound (and before the constants, which may reuse the last draw's upload): a full ring ends the slot, which drops the bound state
+    uint32_t need = 2 * kUboRange + 1024 + a.index_count * 4 + 16;
+    for (uint32_t i = 0; i < a.buffer_count; i++) need += a.buffers[i].bytes + 16;
+    if (core_.UploadFree() < need) Submit(false);
+    // BREXTREME: no state change but bones and vertex buffers since the last draw, same targets and shader kind: its
+    // DrawConstants, still in the ring, without building them again
+    const DcKey dkey{gpu::g_vsc_generation_valid ? gpu::g_state_generation : 0, draw_rt_, draw_ds_,
+                     a.topology == Topology::Points, sh.fixed_transform};
+    const bool dc_same = dkey.gen && dkey == last_dc_key_ && last_dc_.gen == upload_gen_ &&
+                         gpu::g_reuse_constants.load(std::memory_order_relaxed);
     GuestExtent size;
     SurfaceSize(draw_rt_ ? s.rt : s.zs, size.w, size.h);
     DrawConstants c;
     const size_t cbytes = gpu::DrawConstantBytes(sh.fixed_transform);
-    std::memset(&c, 0, cbytes);
-    FillSurfaceConstants(s, size, c);
-    if (a.topology == Topology::Points) {
-        const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;
-        c.surf[3] = pt && pt->gw ? float(pt->w) / float(pt->gw) : 1.0f;
-    }
-    FillFogConstants(s, c);
-    FillCombinerConstants(s, c);
-    FillTextureConstants(s, stages, c);
-    if (sh.fixed_transform) {
-        FillTransformConstants(s, size, c);
-        FillLightConstants(s, sh.fk, c);
+    if (!dc_same) {
+        std::memset(&c, 0, cbytes);
+        FillSurfaceConstants(s, size, c);
+        if (a.topology == Topology::Points) {
+            const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;
+            c.surf[3] = pt && pt->gw ? float(pt->w) / float(pt->gw) : 1.0f;
+        }
+        FillFogConstants(s, c);
+        FillCombinerConstants(s, c);
+        FillTextureConstants(s, stages, c);
+        if (sh.fixed_transform) {
+            FillTransformConstants(s, size, c);
+            FillLightConstants(s, sh.fk, c);
+        }
     }
     phase(kPhConstants);
-    // everything uploaded before the targets are bound: a full ring ends the slot, which drops the bound state
-    uint32_t need = 2 * kUboRange + 1024 + a.index_count * 4 + 16;
-    for (uint32_t i = 0; i < a.buffer_count; i++) need += a.buffers[i].bytes + 16;
-    if (core_.UploadFree() < need) Submit(false);
     Upload vc = ConstantsReused(last_vsc_, s.vsc.data(), sizeof(s.vsc),
                                 gpu::g_vsc_generation_valid ? gpu::g_vsc_generation : 0);
-    Upload dc = ConstantsReused(last_dc_, &c, cbytes);
+    Upload dc{};
+    if (dc_same) {
+        const_reused_++;
+        dc = last_dc_.at;
+    } else {
+        dc = ConstantsReused(last_dc_, &c, cbytes);
+        last_dc_key_ = dkey;
+    }
     DkGpuAddr vbuf[16];
     for (uint32_t i = 0; i < a.buffer_count; i++) {
         const VertexBuffer& b = a.buffers[i];
