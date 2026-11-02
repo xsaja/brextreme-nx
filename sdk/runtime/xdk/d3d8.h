@@ -6,6 +6,5 @@
 namespace d3d {
 
 gpu::State& State();
-std::recursive_mutex& Lock();
 
 }  // namespace d3d

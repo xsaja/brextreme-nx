@@ -39,8 +39,10 @@ namespace gpu {
 
 namespace {
 
-// commands handed over at once, so the render thread keeps close behind and a wait is short
-constexpr uint32_t kBatchCommands = 64;
+// commands handed over at once, so the render thread keeps close behind and a wait is short. BREXTREME: 256 (was 64):
+// each hand-over locks, signals and often meets the render thread holding the lock, ~1 % of the title thread at ~80 a
+// frame on the console; the render thread has time to spare
+constexpr uint32_t kBatchCommands = 256;
 
 // resource headers the render thread reads: common, data, lock, format, size
 constexpr uint32_t kHeaderBytes = 20, kHeaderSlot = 32;
@@ -124,7 +126,17 @@ bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
                                                 _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i))));
     if (!_mm_testz_si128(diff, diff)) return false;
 #endif
-    return i == n || !std::memcmp(a + i, b + i, n - i);
+    // the tail inline (most pieces end off a 16 byte boundary): memcmp for a few bytes was a call, ~1.5 % of the title
+    // thread on the console
+    for (; i + 8 <= n; i += 8) {
+        uint64_t x, y;
+        std::memcpy(&x, a + i, 8);
+        std::memcpy(&y, b + i, 8);
+        if (x != y) return false;
+    }
+    for (; i < n; i++)
+        if (a[i] != b[i]) return false;
+    return true;
 }
 
 using Clock = std::chrono::steady_clock;
@@ -333,13 +345,9 @@ public:
     uint32_t Fence() override { return uint32_t(cur_->id); }
     bool FencePending(uint32_t fence) override { return fence > done_.load(); }
     void WaitFence(uint32_t fence) override { Wait(fence, WaitFor::Fence, "fence"); }
-    bool Busy(uint32_t resource) override {
-        auto it = last_use_.find(resource);
-        return it != last_use_.end() && it->second > done_.load();
-    }
+    bool Busy(uint32_t resource) override { return LastUse(resource) > done_.load(); }
     void WaitResource(uint32_t resource) override {
-        auto it = last_use_.find(resource);
-        if (it != last_use_.end()) Wait(it->second, WaitFor::Resource, "resource");
+        if (uint64_t id = LastUse(resource)) Wait(id, WaitFor::Resource, "resource");
     }
 
 private:
@@ -535,9 +543,19 @@ private:
     // resources by guest header: the batch that last read them
     void Use(uint32_t header) {
         if (!header) return;
-        Recent<uint64_t>& r = recent_uses_[RecentSlot(header)];
-        if (r.key != header) r = {header, &last_use_[header]};
-        *r.value = cur_->id;
+        UseSlot& r = recent_uses_[RecentSlot(header)];
+        if (r.key != header) {
+            if (r.key) last_use_[r.key] = r.batch;  // pushed out of its slot: kept in the map
+            r.key = header;
+        }
+        r.batch = cur_->id;
+    }
+    // the batch that last read a resource, 0 none
+    uint64_t LastUse(uint32_t header) const {
+        const UseSlot& r = recent_uses_[RecentSlot(header)];
+        if (r.key == header) return r.batch;
+        auto it = last_use_.find(header);
+        return it != last_use_.end() ? it->second : 0;
     }
     void Written(const Surface& s) {
         if (!s.header) return;
@@ -700,23 +718,22 @@ private:
         uint8_t bytes[kHeaderBytes];
     };
     std::unordered_map<uint32_t, HeaderCopy> headers_;  // the copies of headers pushed out of recent_headers_
-    // the last few lookups, in front of the maps (their elements stay put)
-    template <typename T>
-    struct Recent {
-        uint32_t key = 0;
-        T* value = nullptr;
-    };
-    // STREET: slots by a multiplicative hash; (header >> 3) & 63 put the headers of one pool in a few slots. BREXTREME: 4096
-    // (was 1024): a stage with ~2500 draws a frame has more headers live than that, and each miss was a hash map lookup
+    // STREET: the last few lookups in slots in front of the maps, by a multiplicative hash; (header >> 3) & 63 put the
+    // headers of one pool in a few slots. BREXTREME: 4096 (was 1024): a stage with ~2500 draws a frame has more headers
+    // live than that, and each miss was a hash map lookup
     static size_t RecentSlot(uint32_t header) { return (header * 2654435761u) >> 20; }
-    // BREXTREME: a header's copy in its slot, not a pointer into headers_: following the pointer to the map's node was a
-    // cache miss a lookup (~1.7 % of the title thread on stage 4's ~2500 draw side)
+    // BREXTREME: the values in the slots, not pointers into the maps: following the pointer to the map's node was a
+    // cache miss a lookup (headers ~1.7 %, uses ~1 % of the title thread on stage 4's ~2500 draw side)
     struct HeaderSlot {
         uint32_t key = 0;
         HeaderCopy copy;
     };
     std::array<HeaderSlot, 4096> recent_headers_{};
-    std::array<Recent<uint64_t>, 4096> recent_uses_{};
+    struct UseSlot {
+        uint32_t key = 0;
+        uint64_t batch = 0;
+    };
+    std::array<UseSlot, 4096> recent_uses_{};
     // the title thread's per-draw perf counters, plain: four atomic adds a draw were 2.1 % of that thread on the console
     // (ldaxr/stlxr with barriers on the A57). Published to the g_perf_* atomics once a frame, at Present
     uint64_t perf_draws_ = 0, perf_capture_ns_ = 0, perf_copied_ = 0, perf_copied_bytes_ = 0;
