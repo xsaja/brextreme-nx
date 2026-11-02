@@ -142,6 +142,21 @@ public:
         g_vsc_generation_valid = true;  // every state the inner backend sees comes through Execute
         ring_ = mem::AllocSystem(kHeaderRing, 64);
         if (std::getenv("BREXTREME_TRACK_STATE")) g_track_state = true;  // off the Switch: on by the environment
+        // each 64 byte block cut to the ranges it overlaps, once: SendState did this for every written block of every draw
+        // (TouchAllState lights every bit of the last word too: those blocks have no pieces)
+        const size_t bits = std::size(g_state_dirty) * 64;
+        piece_at_.assign(bits + 1, 0);
+        for (size_t b = 0; b < bits; b++) {
+            for (const Range& r : ranges_) {
+                size_t lo = std::max(b * 64, r.off), hi = std::min(b * 64 + 64, r.off + r.len);
+                if (lo < hi) pieces_.push_back({lo, hi - lo});
+            }
+            piece_at_[b + 1] = uint32_t(pieces_.size());
+        }
+        size_t covered = 0, listed = 0;
+        for (const Range& r : ranges_) covered += r.len;  // the ranges do not overlap
+        for (const Range& p : pieces_) listed += p.len;
+        if (covered != listed) LOGE("render thread: the state blocks cover %zu bytes, the ranges %zu", listed, covered);
         TouchAllState();
         cur_ = NewBatch();
         std::thread([this] { Run(); }).detach();
@@ -421,11 +436,9 @@ private:
             // straight to the written blocks, each cut to the ranges it overlaps
             for (size_t w = 0; w < std::size(g_state_dirty); w++)
                 for (uint64_t bits = g_state_dirty[w]; bits; bits &= bits - 1) {
-                    size_t b0 = (w * 64 + size_t(std::countr_zero(bits))) * 64, b1 = b0 + 64;
-                    for (const Range& r : ranges_) {
-                        size_t lo = std::max(b0, r.off), hi = std::min(b1, r.off + r.len);
-                        if (lo < hi) Delta(sent + lo, now + lo, hi - lo);
-                    }
+                    const size_t b = w * 64 + size_t(std::countr_zero(bits));
+                    for (uint32_t i = piece_at_[b]; i < piece_at_[b + 1]; i++)
+                        Delta(sent + pieces_[i].off, now + pieces_[i].off, pieces_[i].len);
                 }
         } else {
             for (const Range& r : ranges_)
@@ -638,6 +651,8 @@ private:
 
     std::unique_ptr<Backend> inner_;
     std::vector<Range> ranges_;
+    std::vector<Range> pieces_;       // the written blocks' ranges, block by block
+    std::vector<uint32_t> piece_at_;  // pieces_ of block b: [piece_at_[b], piece_at_[b + 1])
 
     // the title's thread
     struct HeaderCopy {

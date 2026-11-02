@@ -123,7 +123,7 @@ if(HAVE_GEN)
         target_link_options(brextreme PRIVATE -fprofile-generate)
     elseif(BREXTREME_PGO STREQUAL "use")
         target_compile_options(brextreme PRIVATE -fprofile-use -fno-profile-values -fprofile-partial-training
-            -fprofile-correction -Wno-missing-profile)  # correction: the counters are not atomic, threads race on them
+            -fprofile-correction -Wno-missing-profile -Wno-error=coverage-mismatch)  # correction: the counters are not atomic, threads race on them; a function changed since the session just loses its profile
     endif()
     # NVK, linked statically as BLACK-NX-PORT does; its own (HLSL-less) glslang is left out. mesa-switch's unified
     # install (26.2.4) has libvulkan.a beside the parts it may still need (libnvk.a, libnak_rs.a with NAK's Rust code,
