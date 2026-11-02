@@ -102,14 +102,26 @@ void ApplyClocks() {
 }
 
 // once a second: the system or a clock sysmodule (sys-clk, Horizon OC) may set its own rate after ours; it is logged
-// and ours set again, so a log shows whether the asked clock held
+// and ours set again, so a log shows whether the asked clock held. BREXTREME: the three rates are logged at start and
+// whenever one changes, asked or not, so a clock changed from Horizon OC mid-game shows in the log with its time
 void WatchClocks() {
     static uint64_t next = 0;
-    static uint32_t resets = 0;
-    if (!g_open) return;
+    static uint32_t resets = 0, shown[3] = {};
+    static bool failed = false;
     uint64_t now = armTicksToNs(armGetSystemTick());
     if (now < next) return;
     next = now + 1000000000ull;
+    if (!g_open) {
+        if (failed) return;
+        failed = !Open();
+        if (failed) return;
+    }
+    uint32_t mhz[3];
+    for (int i = 0; i < 3; i++) mhz[i] = GetHz(g_domains[i]) / 1000000u;
+    if (std::memcmp(mhz, shown, sizeof(mhz))) {
+        std::memcpy(shown, mhz, sizeof(mhz));
+        LOGR("clocks: now cpu %u, gpu %u, mem %u MHz", mhz[0], mhz[1], mhz[2]);
+    }
     for (Domain& d : g_domains) {
         if (!d.want_mhz) continue;
         uint32_t want = std::min(d.want_mhz, d.max_mhz), is = GetHz(d) / 1000000u;
