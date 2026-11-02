@@ -176,7 +176,7 @@ public:
 
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
         auto t = Clock::now();
-        g_perf_draws++;
+        perf_draws_++;
         SendState(s);
         Cmd c{Op::Draw};
         c.a = prim;
@@ -223,7 +223,7 @@ public:
             if (!reported) { LOGR("BREXTREME: synchronous draw diagnostic enabled"); reported = true; }
             Flush();
         }
-        g_perf_capture_ns += Ns(t);
+        perf_capture_ns_ += Ns(t);
     }
 
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) override {
@@ -278,6 +278,7 @@ public:
         Use(front.header);
         uint64_t id = Submit();
         g_perf_capture_ns += Ns(t);
+        FlushPerf();
         // the title records one frame while the one before it draws
         Wait(last_present_, WaitFor::Frame, nullptr);
         last_present_ = id;
@@ -359,8 +360,8 @@ private:
             dc.at[i] = dc.spans[i].bytes ? Put(kernel::HostPtr(dc.spans[i].from), dc.spans[i].bytes) : 0;
         cur_->copies.push_back(dc);
         c.size = uint32_t(cur_->copies.size());
-        g_perf_copied++;
-        g_perf_copied_bytes += total;
+        perf_copied_++;
+        perf_copied_bytes_ += total;
         return true;
     }
 
@@ -667,10 +668,21 @@ private:
         uint32_t key = 0;
         T* value = nullptr;
     };
-    // STREET: 1024 slots by a multiplicative hash; (header >> 3) & 63 put the headers of one pool in a few slots
-    static size_t RecentSlot(uint32_t header) { return (header * 2654435761u) >> 22; }
-    std::array<Recent<HeaderCopy>, 1024> recent_headers_{};
-    std::array<Recent<uint64_t>, 1024> recent_uses_{};
+    // STREET: slots by a multiplicative hash; (header >> 3) & 63 put the headers of one pool in a few slots. BREXTREME: 4096
+    // (was 1024): a stage with ~2500 draws a frame has more headers live than that, and each miss was a hash map lookup
+    static size_t RecentSlot(uint32_t header) { return (header * 2654435761u) >> 20; }
+    std::array<Recent<HeaderCopy>, 4096> recent_headers_{};
+    std::array<Recent<uint64_t>, 4096> recent_uses_{};
+    // the title thread's per-draw perf counters, plain: four atomic adds a draw were 2.1 % of that thread on the console
+    // (ldaxr/stlxr with barriers on the A57). Published to the g_perf_* atomics once a frame, at Present
+    uint64_t perf_draws_ = 0, perf_capture_ns_ = 0, perf_copied_ = 0, perf_copied_bytes_ = 0;
+    void FlushPerf() {
+        g_perf_draws.fetch_add(perf_draws_, std::memory_order_relaxed);
+        g_perf_capture_ns.fetch_add(perf_capture_ns_, std::memory_order_relaxed);
+        g_perf_copied.fetch_add(perf_copied_, std::memory_order_relaxed);
+        g_perf_copied_bytes.fetch_add(perf_copied_bytes_, std::memory_order_relaxed);
+        perf_draws_ = perf_capture_ns_ = perf_copied_ = perf_copied_bytes_ = 0;
+    }
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
