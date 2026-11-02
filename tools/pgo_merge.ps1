@@ -15,5 +15,7 @@ foreach ($f in $files) {
     & $tool merge-stream $f.FullName
     if ($LASTEXITCODE) { throw "gcov-tool failed on $($f.Name)" }
 }
+# pgo.cpp is other code in the build that uses the profile (empty functions): its counters would not match
+Get-ChildItem -Recurse -Filter pgo.gcda $build | Remove-Item
 $gcda = @(Get-ChildItem -Recurse -Filter *.gcda $build)
 Write-Host "$($gcda.Count) .gcda files in build-switch"
