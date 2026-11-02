@@ -59,10 +59,10 @@ struct Cmd {
     Surface s1, s2;
 };
 
-// a draw's vertex copies: each stream's span and where its bytes are in Batch::bytes
-struct DrawCopies {
-    std::array<StreamSpan, 16> spans;
-    std::array<uint32_t, 16> at;
+// a draw's vertex copy of one stream: its span and where its bytes are in Batch::bytes
+struct SpanAt {
+    StreamSpan span;
+    uint32_t at;
 };
 
 // grows without zeroing: every byte added is written at once
@@ -85,8 +85,7 @@ struct NoInit : std::allocator<T> {
 struct Batch {
     uint64_t id = 0;
     std::vector<Cmd> cmds;
-    std::vector<uint8_t, NoInit<uint8_t>> bytes;
-    std::vector<DrawCopies> copies;  // Op::Draw with size != 0 uses copies[size - 1]
+    std::vector<uint8_t, NoInit<uint8_t>> bytes;  // Op::Draw with size != 0: its vertex copies' record at size - 1
     std::vector<std::shared_ptr<VertexShader>> vs;
     std::vector<std::shared_ptr<PixelShader>> ps;
 };
@@ -130,6 +129,22 @@ bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
 
 using Clock = std::chrono::steady_clock;
 uint64_t Ns(Clock::time_point t) { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t).count()); }
+
+// the recording's own timing. BREXTREME: on the Switch the system counter, one register read (as libnx's
+// armGetSystemTick, 19.2 MHz): steady_clock::now, twice a draw, was 1.5 % of the title thread on the console
+#ifdef __SWITCH__
+using Stamp = uint64_t;
+Stamp StampNow() {
+    uint64_t t;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
+    return t;
+}
+uint64_t StampNs(Stamp t) { return (StampNow() - t) * 625 / 12; }
+#else
+using Stamp = Clock::time_point;
+Stamp StampNow() { return Clock::now(); }
+uint64_t StampNs(Stamp t) { return Ns(t); }
+#endif
 
 #ifdef __SWITCH__
 extern "C" void brextreme_profile_thread(const char* name) __attribute__((weak));  // switch/profiler.cpp
@@ -175,7 +190,7 @@ public:
     bool Init(uint32_t width, uint32_t height) override { return inner_->Init(width, height); }
 
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
-        auto t = Clock::now();
+        const Stamp t = StampNow();
         perf_draws_++;
         SendState(s);
         Cmd c{Op::Draw};
@@ -223,11 +238,11 @@ public:
             if (!reported) { LOGR("BREXTREME: synchronous draw diagnostic enabled"); reported = true; }
             Flush();
         }
-        perf_capture_ns_ += Ns(t);
+        perf_capture_ns_ += StampNs(t);
     }
 
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) override {
-        auto t = Clock::now();
+        const Stamp t = StampNow();
         SendState(s);
         Cmd c{Op::Clear};
         c.a = count;
@@ -243,12 +258,12 @@ public:
         Use(s.rt.header);
         Use(s.zs.header);
         if (flags & kClearTarget) Written(s.rt);
-        g_perf_capture_ns += Ns(t);
+        g_perf_capture_ns += StampNs(t);
     }
 
     // rects and points are taken now; the copy itself, CPU or GPU, runs in order like the console's
     void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects, uint32_t dst_points) override {
-        auto t = Clock::now();
+        const Stamp t = StampNow();
         Cmd c{Op::Copy};
         c.a = count;
         c.b = count && src_rects ? Scratch(kernel::HostPtr(src_rects), count * 16) : 0;
@@ -261,7 +276,7 @@ public:
         Use(src.header);
         Use(dst.header);
         Written(dst);
-        g_perf_capture_ns += Ns(t);
+        g_perf_capture_ns += StampNs(t);
     }
 
     void Present(const Surface& front) override {
@@ -270,14 +285,14 @@ public:
         if (!placed_title_ && brextreme_place_thread) brextreme_place_thread(0);
         placed_title_ = true;
 #endif
-        auto t = Clock::now();
+        const Stamp t = StampNow();
         Cmd c{Op::Present};
         c.s1 = front;
         c.s1.header = Header(front.header);
         cur_->cmds.push_back(c);
         Use(front.header);
         uint64_t id = Submit();
-        g_perf_capture_ns += Ns(t);
+        g_perf_capture_ns += StampNs(t);
         FlushPerf();
         // the title records one frame while the one before it draws
         Wait(last_present_, WaitFor::Frame, nullptr);
@@ -343,23 +358,35 @@ private:
         return b;
     }
 
-    // the draw's vertex spans into the batch; false (nothing taken) when one is too big or not in guest memory
+    // the draw's vertex spans into the batch, then their record: the mask of the streams read and a SpanAt for each.
+    // BREXTREME: only the streams read (most draws read one): all 16 spans were 256 bytes a draw written and read again.
+    // False (nothing taken) when one is too big or not in guest memory
     bool CopyVertices(const State& s, Cmd& c, const uint8_t* indices) {
         constexpr uint32_t kMaxCopy = 1u << 20;
-        DrawCopies dc;
-        if (!DrawStreamSpans(s, c.a, c.b, c.c, indices, dc.spans)) return false;
+        std::array<StreamSpan, 16> spans;
+        if (!DrawStreamSpans(s, c.a, c.b, c.c, indices, spans)) return false;
         uint64_t total = 0;
-        for (const StreamSpan& sp : dc.spans) {
+        uint32_t mask = 0;
+        for (size_t i = 0; i < 16; i++) {
+            const StreamSpan& sp = spans[i];
             if (!sp.bytes) continue;
             total += sp.bytes;
             if (total > kMaxCopy || uint64_t(sp.from) + sp.bytes > (1ull << 32) || !mem::IsCommitted(sp.from) ||
                 !mem::IsCommitted(sp.from + sp.bytes - 1))
                 return false;
+            mask |= 1u << i;
         }
-        for (size_t i = 0; i < 16; i++)
-            dc.at[i] = dc.spans[i].bytes ? Put(kernel::HostPtr(dc.spans[i].from), dc.spans[i].bytes) : 0;
-        cur_->copies.push_back(dc);
-        c.size = uint32_t(cur_->copies.size());
+        uint32_t at[16];
+        for (uint32_t m = mask; m; m &= m - 1) {
+            const int i = std::countr_zero(m);
+            at[i] = Put(kernel::HostPtr(spans[size_t(i)].from), spans[size_t(i)].bytes);
+        }
+        c.size = Put(&mask, sizeof(mask)) + 1;
+        for (uint32_t m = mask; m; m &= m - 1) {
+            const int i = std::countr_zero(m);
+            const SpanAt e{spans[size_t(i)], at[i]};
+            Put(&e, sizeof(e));
+        }
         perf_copied_++;
         perf_copied_bytes_ += total;
         return true;
@@ -403,9 +430,15 @@ private:
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
         uint8_t now[kHeaderBytes] = {};
         std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
-        Recent<HeaderCopy>& r = recent_headers_[RecentSlot(header)];
-        HeaderCopy& c = r.key == header ? *r.value : headers_[header];
-        r = {header, &c};
+        HeaderSlot& r = recent_headers_[RecentSlot(header)];
+        if (r.key != header) {
+            // the slot's header goes to the map with its copy, which it finds there again (same address) when it is back
+            if (r.key) headers_[r.key] = r.copy;
+            auto it = headers_.find(header);
+            r.copy = it != headers_.end() ? it->second : HeaderCopy{};
+            r.key = header;
+        }
+        HeaderCopy& c = r.copy;
         if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c.at;
         c.at = Scratch(now, kHeaderBytes);
         c.made = ring_pos_;
@@ -584,7 +617,6 @@ private:
             uint64_t id = b->id;
             b->cmds.clear();
             b->bytes.clear();
-            b->copies.clear();
             b->vs.clear();
             b->ps.clear();
             {
@@ -626,11 +658,17 @@ private:
             }
             case Op::Draw:
                 if (c.size) {
-                    // the vertices as they were when the draw was made
-                    const DrawCopies& dc = b.copies[c.size - 1];
-                    std::array<StreamCopy, 16> copies;
-                    for (size_t i = 0; i < 16; i++)
-                        copies[i] = {dc.spans[i], dc.spans[i].bytes ? b.bytes.data() + dc.at[i] : nullptr};
+                    // the vertices as they were when the draw was made (CopyVertices' record)
+                    const uint8_t* p = b.bytes.data() + c.size - 1;
+                    uint32_t mask;
+                    std::memcpy(&mask, p, sizeof(mask));
+                    p += sizeof(mask);
+                    std::array<StreamCopy, 16> copies{};
+                    for (uint32_t m = mask; m; m &= m - 1, p += sizeof(SpanAt)) {
+                        SpanAt e;
+                        std::memcpy(&e, p, sizeof(e));
+                        copies[size_t(std::countr_zero(m))] = {e.span, b.bytes.data() + e.at};
+                    }
                     UseStreamCopies(&copies);
                     inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr);
                     UseStreamCopies(nullptr);
@@ -661,7 +699,7 @@ private:
         uint64_t made = 0;  // ring_pos_ after it was written
         uint8_t bytes[kHeaderBytes];
     };
-    std::unordered_map<uint32_t, HeaderCopy> headers_;
+    std::unordered_map<uint32_t, HeaderCopy> headers_;  // the copies of headers pushed out of recent_headers_
     // the last few lookups, in front of the maps (their elements stay put)
     template <typename T>
     struct Recent {
@@ -671,7 +709,13 @@ private:
     // STREET: slots by a multiplicative hash; (header >> 3) & 63 put the headers of one pool in a few slots. BREXTREME: 4096
     // (was 1024): a stage with ~2500 draws a frame has more headers live than that, and each miss was a hash map lookup
     static size_t RecentSlot(uint32_t header) { return (header * 2654435761u) >> 20; }
-    std::array<Recent<HeaderCopy>, 4096> recent_headers_{};
+    // BREXTREME: a header's copy in its slot, not a pointer into headers_: following the pointer to the map's node was a
+    // cache miss a lookup (~1.7 % of the title thread on stage 4's ~2500 draw side)
+    struct HeaderSlot {
+        uint32_t key = 0;
+        HeaderCopy copy;
+    };
+    std::array<HeaderSlot, 4096> recent_headers_{};
     std::array<Recent<uint64_t>, 4096> recent_uses_{};
     // the title thread's per-draw perf counters, plain: four atomic adds a draw were 2.1 % of that thread on the console
     // (ldaxr/stlxr with barriers on the A57). Published to the g_perf_* atomics once a frame, at Present
