@@ -1270,9 +1270,11 @@ bool D3D12Backend::DepthCopy(const State& s) {
     uint32_t gw;
     uint32_t gh;
     SurfaceSize(s.rt, gw, gh);
-    auto di = targets_.find(SizedTargetKey(mem::VirtualFromPhysical(s.rt.data), true, gw, gh));
+    // the texture's data as a depth target first: it seldom is, and then the other lookup is not needed
     auto si = targets_.find(SizedTargetKey(d.data, true, d.width, d.height));
-    if (di == targets_.end() || si == targets_.end() || di == si) return false;
+    if (si == targets_.end()) return false;
+    auto di = targets_.find(SizedTargetKey(mem::VirtualFromPhysical(s.rt.data), true, gw, gh));
+    if (di == targets_.end() || di == si) return false;
     Target& dst = di->second;
     Target& src = si->second;
     ID3D12PipelineState* pso = EnsureDepthCopyPipeline();
