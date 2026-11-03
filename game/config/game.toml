@@ -15,6 +15,9 @@ code_sections = [".text", "D3D", "XGRPH", "DSOUND", "WMVDEC", "XPP"]
 0x000FDF71 = "CDirectSoundStream_Constructor"
 # a static initializer the CRT's _initterm (0xE3150) calls from the table at 0x14B548; reached only through it
 0x000E64D0 = ""
+# reached only through a pointer when saving from the options menu (the console: "indirect call to 000BC3CD has no
+# recompiled function", return 0x81C30E34); the other PC port of the game adds it too
+0x000BC3CD = ""
 
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
