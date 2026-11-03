@@ -1,49 +1,58 @@
-<p align="center"><img src="docs/images/banner.jpg" alt="FIFA Street" width="100%"></p>
+<p align="center"><img src="docs/images/banner.jpg" alt="Bloody Roar Extreme" width="320"></p>
 
-<h1 align="center">street-nx</h1>
+<h1 align="center">brextreme-nx</h1>
 
 <p align="center">
-  <b>FIFA Street</b> (Xbox, 2005) on the <b>Nintendo Switch</b>,<br>
+  <b>Bloody Roar Extreme</b> (Xbox, 2003) on the <b>Nintendo Switch</b>,<br>
   statically recompiled from the original Xbox executable — no emulator.
 </p>
 
 The game's x86 code is translated to C++ and built as a native Switch program. A runtime stands in for the Xbox
-kernel, its Direct3D 8 (drawn with **deko3d**, the Switch's own graphics API, or with Vulkan/NVK) and its audio.
-street-nx is built on **[mvp-nx](https://github.com/xsaja/mvp-nx)**, the MVP Baseball 2005 port, which starts from
-TGP482's **[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp)**, maddog847's
+kernel, its Direct3D 8 (drawn with **deko3d**, the Switch's own graphics API, or with Vulkan/NVK), its audio and its
+WMV movie player. brextreme-nx is built on **[street-nx](https://github.com/xsaja/street-nx)** (the FIFA Street port),
+itself built on **[mvp-nx](https://github.com/xsaja/mvp-nx)** (MVP Baseball 2005), which starts from TGP482's
+**[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp)**, maddog847's
 **[MVP05 XBE Recomp](https://github.com/maddog847/MVP-Baseball-2005-XBERecomp)** and the Switch layer of
-**[BLACK-NX-PORT](https://github.com/gerisson1996/BLACK-NX-PORT)**.
+**[BLACK-NX-PORT](https://github.com/gerisson1996/BLACK-NX-PORT)**. Bloody Roar Extreme is the first game on it built
+with the older XDK 5233 libraries (see [docs/notes.md](docs/notes.md)).
 
 > [!NOTE]
-> You need your own copy of *FIFA Street* for the original Xbox, **USA** release (title ID `45410072`): the disc
-> image (`.iso`) or the extracted disc (the folder with `default.xbe`). No game files are in this repository, and none
-> are distributed.
+> You need your own copy of *Bloody Roar Extreme* for the original Xbox, **USA** release (title ID `48550001`): the
+> disc image (`.iso`) or the extracted disc (the folder with `default.xbe`). No game files are in this repository,
+> and none are distributed.
 
 ## What works
 
-Tested on a Switch (Atmosphère, title mode), handheld and docked:
+Tested on a Switch (Atmosphère, title mode), handheld, at the console's own clocks:
 
-- Boot, the EA logos and the intro movie, the menus, Game On, Rule the Street, saving and loading
-- Matches at **60 fps**: 1280x720 handheld, 1920x1080 docked, with sound and music
-- English or Spanish, following the Switch's system language
+- Boot, the Hudson logo and the intro movie, the menus, Arcade and Training, the arcade prologue movies, saving and loading
+  (also from the Options menu)
+- Fights at **60 fps** at 1280x720, with sound and music: the heaviest scene measured (stage 4, facing the jet, with
+  its smoke) holds 60.0
+- Two players on one console: a pair of Joy-Cons split into two pads held sideways, or any two controllers
+- Stage loads of about a third of a second
 - Leaving from sphaira without errors
+
+Not checked since the latest changes: docked play. Known: the windows of the yqm building on stage 5 flicker while
+the camera moves, as they do on a real Xbox (xemu shows it too).
 
 ## Installation
 
 > [!TIP]
-> **Installer page: [xsaja.github.io/street-nx](https://xsaja.github.io/street-nx/)**. Pick your disc image or game
-> folder, get `street-nx.zip`, extract it into `sdmc:/switch/`. Everything runs in your browser: your game files are
-> never uploaded.
+> The installer page (`installer/`) builds `brextreme-nx.zip` from your disc image or game folder; extract it into
+> `sdmc:/switch/`. Everything runs in your browser: your game files are never uploaded.
 
 By hand:
 
-1. Copy the `street-nx` folder of the package to `SD:/switch/street-nx/` (`street.nro`, `street-settings.toml`,
-   `LICENSES.txt`).
-2. Copy the files of your disc to `SD:/switch/street-nx/game/`: `default.xbe` and the `data` folder (1.67 GB).
-3. Start it in **title mode** (hold R while starting a game and pick it in hbmenu, or use sphaira or a forwarder). Applet
-   mode (the album) does not have enough memory and says so.
+1. Copy the `brextreme-nx` folder of the package to `SD:/switch/brextreme-nx/` (`brextreme.nro`,
+   `brextreme-settings.toml`, `LICENSES.txt`).
+2. Copy the files of your disc to `SD:/switch/brextreme-nx/game/`: `default.xbe` and the `chr`, `cmn`, `fpack`,
+   `game`, `media`, `movie` and `stg` folders (about 740 MB).
+3. Start it in **title mode** (hold R while starting a game and pick it in hbmenu, or use sphaira or a forwarder).
+   Applet mode (the album) does not have enough memory and says so.
 
-The first start compiles the deko3d shaders (a few seconds of black screen); they are kept in `shadercache/`.
+The deko3d shaders are compiled the first time each one is seen (about a quarter of a second each, a short stutter)
+and kept in `shadercache/`; after that they load at once.
 
 ## Controls
 
@@ -57,54 +66,57 @@ The first start compiles the deko3d shaders (a few seconds of black screen); the
 
 `buttons_by_name = true` in the settings maps A/B/X/Y by letter instead.
 
+**A lone Joy-Con** held sideways is a pad of its own: the four face buttons are A/B/X/Y by position, SL/SR are
+white/black, the shoulder buttons are the triggers, + or − is Start and the stick click is Back. Pressing **+ and −
+together** on the first pad opens the system's controller screen, to split a pair (SL+SR on each) or join it again.
+
 ## Settings
 
-`street-settings.toml` beside the NRO, commented. The ones a player may want:
+`brextreme-settings.toml` beside the NRO, commented. The ones a player may want:
 
 - `language`: `"auto"` (the Switch's) or `"en"`, `"es"`...
 - `anisotropic_filtering`: 2 by default; 4 or 8 sharpen the ground further.
-- `smaa`: SMAA anti-aliasing, off by default (about 5 ms of GPU a frame; docked it can drop frames).
-- `frame_pacing`: `"vsync"` by default (the screen paces the game); `"timer"` as older builds.
+- `smaa`: SMAA anti-aliasing, off by default (about 5 ms of GPU a frame).
+- `buttons_by_name`: see Controls.
+- `cpu_mhz`, `gpu_mhz`, `mem_mhz`: 0 = the console's clocks. Not needed. A system overclock tool may set its own
+  clocks over these; the log writes the clocks in use whenever they change.
 - `renderer`: `"deko3d"` (default) or `"vulkan"`.
-- `cpu_mhz`, `gpu_mhz`, `mem_mhz`: 0 = the console's clocks. FIFA Street does not need more.
 
-Logs go to `SD:/switch/street-nx/logs/`.
+Logs go to `SD:/switch/brextreme-nx/logs/`.
 
 ## Building
 
 Windows, with Visual Studio 2026 (its Clang), CMake and Python for the PC builds, and devkitPro (MSYS2, `switch-dev`,
-deko3d, uam) for the Switch. Put the disc's files in `game/assets` (or a junction to them).
+deko3d, uam) for the Switch. Put the disc's files in `game/assets` (or a junction to them). The details, PGO included,
+are in [docs/building.md](docs/building.md).
 
 ```
-tools\build_pc.cmd                      # STREET-d3d12.exe, STREET-vk.exe; recompiles default.xbe into game/generated
-switch/build.sh                         # in MSYS2: build-switch/street.nro (VERBOSE=ON for a full log)
+tools\build_pc.cmd                      # BREXTREME-vk.exe, BREXTREME-d3d12.exe; recompiles default.xbe into game/generated
+switch/build.sh                         # in MSYS2: build-switch/brextreme.nro
 ```
 
-The first PC build writes `game/config/game.toml` with `xbe_symbols`; the one here also names by hand the XDK
-functions it missed (see `docs/technical-notes.md`). `nvk_sdk/` is the Mesa 26.2.4 Horizon build (NVK) the Vulkan
-renderer links.
+## Documentation
 
-The installer page is `installer/`, adapted from mvp-nx's (itself from defjam-sw-installer and nfsmw-nx-installer).
-`.github/workflows/pages.yml` publishes it with the `street.nro` of a release, checked against
-`installer/release/manifest.json`. To try it locally, put `street.nro`, `street-settings.toml` and `LICENSES.txt` in
-`installer/release/` and run `python installer/serve.py 8195 installer`.
+[docs/](docs/README.md): building, the fixes the game needed (each with its symptom and cause), how the fights got from
+44 to 60 fps at stock clocks, a progress log and two profiles taken on the console.
 
 ## Credits
 
 - **TGP482**: XboxXBE-Recomp, the recompiler and the runtime
-- **maddog847**: MVP05 XBE Recomp, whose SDK fixes mvp-nx and street-nx carry
+- **maddog847**: MVP05 XBE Recomp, whose SDK fixes mvp-nx, street-nx and brextreme-nx carry
 - **gerisson1996**: BLACK-NX-PORT, the Switch layer
-- **xsaja**: mvp-nx
+- **xsaja**: mvp-nx and street-nx
 - **ChanseyIsTheBest**: the deko3d guide of sa2-nx, uam as a library, the Ryujinx fork used for testing
 - **fincs**: deko3d and uam; **danfromtico**, **NaGaa95**: mesa-switch and its 26.2.4 build
 - **R-drg**: defjam-sw, whose profiler the Switch profiler is adapted from
 - **Jorge Jimenez et al.**: SMAA
-- Banner (hero and logo) and NRO icon: community art from **[SteamGridDB](https://www.steamgriddb.com/)**
+- Banner, installer art and NRO icon: cut from the game's cover
 
 Every license is in `LICENSES.txt`.
 
 ## Legal
 
-FIFA Street is a trademark of Electronic Arts. This project has no relation to Electronic Arts, FIFA or Nintendo. It
-contains no game data; `street.nro` contains code translated from the player's own `default.xbe`. The code of street-nx
-is licensed under the GNU General Public License version 3 (`LICENSE`), as mvp-nx's is.
+Bloody Roar Extreme is (c) 2003 Hudson Soft, whose games now belong to Konami. This project has no relation to Hudson
+Soft, Konami, Microsoft or Nintendo. It contains no game data; `brextreme.nro` contains code translated from the
+player's own `default.xbe`. The code of brextreme-nx is licensed under the GNU General Public License version 3
+(`LICENSE`), as street-nx's and mvp-nx's are.

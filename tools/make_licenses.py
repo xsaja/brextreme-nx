@@ -152,18 +152,19 @@ def main():
     ]
 
     out = [
-        'FIFA Street - Nintendo Switch homebrew port (brextreme-nx)',
+        'Bloody Roar Extreme - Nintendo Switch homebrew port (brextreme-nx)',
         '',
         'brextreme.nro contains code translated from the game\'s default.xbe by the recompiler. It contains none of the game\'s',
-        'data files: the player copies them from their own disc. FIFA Street is a trademark of Electronic Arts; this',
-        'project has no relation to Electronic Arts, FIFA or Nintendo.',
+        'data files: the player copies them from their own disc. Bloody Roar Extreme is (c) 2003 Hudson Soft, whose games now',
+        'belong to Konami; this project has no relation to Hudson Soft, Konami, Microsoft or Nintendo.',
         '',
-        'brextreme-nx is built on mvp-nx (the MVP Baseball 2005 port, https://github.com/xsaja/mvp-nx, GPL-3.0). Its Switch layer',
-        'is based on BLACK-NX-PORT (gerisson1996, https://github.com/gerisson1996/BLACK-NX-PORT), which publishes no license',
-        'file.',
+        'brextreme-nx is built on street-nx (the FIFA Street port, https://github.com/xsaja/street-nx), itself built on mvp-nx',
+        '(the MVP Baseball 2005 port, https://github.com/xsaja/mvp-nx), both GPL-3.0. Their Switch layer is based on',
+        'BLACK-NX-PORT (gerisson1996, https://github.com/gerisson1996/BLACK-NX-PORT), which publishes no license file.',
         '',
         'The code of brextreme-nx itself is licensed under the GNU General Public License version 3 (the LICENSE file of the',
-        'repository, https://www.gnu.org/licenses/gpl-3.0.html), as mvp-nx\'s is. The parts below keep their own licenses.',
+        'repository, https://www.gnu.org/licenses/gpl-3.0.html), as street-nx\'s and mvp-nx\'s are. The parts below keep their',
+        'own licenses.',
         '',
         'Below: the licenses of everything brextreme.nro carries, then of what only the PC builds and the tools use.',
     ]

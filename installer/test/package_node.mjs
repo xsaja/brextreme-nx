@@ -48,13 +48,13 @@ function fileSink(target) {
 }
 
 function zipEntries(zip) {
-  const out = execFileSync('python3', ['-c', `
+  const out = execFileSync(process.env.PYTHON || 'python3', ['-c', `
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 bad = z.testzip()
 print("BAD " + bad if bad else "CRC-OK")
 for i in z.infolist(): print(i.filename, i.file_size)
-`, zip]).toString().trim().split('\n');
+`, zip]).toString().trim().split(/\r?\n/);
   return { crcOk: out[0] === 'CRC-OK', entries: out.slice(1) };
 }
 
@@ -62,9 +62,9 @@ const xbe = fakeXbe(TITLE_ID, 1);
 const big = new Uint8Array(40 * 1024 * 1024).map((_, i) => (i * 7) & 0xff);
 const game = [
   memoryFile('default.xbe', xbe),
-  memoryFile('data/audio/crowd.rsf', new Uint8Array([1, 2, 3])),
-  memoryFile('data/fonts/fonts.big', new Uint8Array([4, 5])),
-  memoryFile('data/femovies/intro.mad', big),
+  memoryFile('fpack/cmn0000.fpk', new Uint8Array([1, 2, 3])),
+  memoryFile('media/bgm.xwb', new Uint8Array([4, 5])),
+  memoryFile('movie/intro.wmv', big),
   memoryFile('update.xbe', new Uint8Array([6])),
   memoryFile('$SystemUpdate/xboxupd.xbe', new Uint8Array(10)),
   memoryFile('dump.nfo', new Uint8Array(5)),
@@ -86,8 +86,8 @@ const id = await identifyGame(game, manifest);
 expect(id.build && id.tested && id.complete, 'a complete supported game is recognised');
 expect(!id.game.some((f) => f.path.startsWith('$') || f.path === 'dump.nfo'), 'the update folder and notes are left out');
 
-const nested = rootAtExecutable(game.map((f) => ({ ...f, path: `My Games/FIFA Street/${f.path}` })));
-expect(nested.some((f) => f.path === 'default.xbe') && nested.some((f) => f.path === 'data/fonts/fonts.big'),
+const nested = rootAtExecutable(game.map((f) => ({ ...f, path: `My Games/Bloody Roar Extreme/${f.path}` })));
+expect(nested.some((f) => f.path === 'default.xbe') && nested.some((f) => f.path === 'media/bgm.xwb'),
   'a folder chosen one level too high is rooted at default.xbe');
 
 const other = await identifyGame([memoryFile('default.xbe', fakeXbe(TITLE_ID, 2))], manifest);
@@ -105,10 +105,10 @@ expect(JSON.stringify(fullZip.entries) === JSON.stringify([
   'brextreme-nx/brextreme.nro 4',
   'brextreme-nx/brextreme-settings.toml 13',
   'brextreme-nx/LICENSES.txt 9',
-  'brextreme-nx/game/data/audio/crowd.rsf 3',
-  'brextreme-nx/game/data/femovies/intro.mad 41943040',
-  'brextreme-nx/game/data/fonts/fonts.big 2',
   'brextreme-nx/game/default.xbe 4096',
+  'brextreme-nx/game/fpack/cmn0000.fpk 3',
+  'brextreme-nx/game/media/bgm.xwb 2',
+  'brextreme-nx/game/movie/intro.wmv 41943040',
   'brextreme-nx/game/update.xbe 1',
 ]), 'full package: the expected files, in order');
 
@@ -125,7 +125,7 @@ try {
 } catch {
   refused = true;
 }
-expect(refused, 'a full package needs the disc\'s data folder');
+expect(refused, 'a full package needs the disc\'s fpack and media folders');
 
 const real = process.argv[2];
 if (real) {

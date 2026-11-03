@@ -17,7 +17,7 @@ export const EXECUTABLE = 'default.xbe';
 // The title ID in the executable's certificate, the one brextreme.nro accepts.
 export const TITLE_ID = 0x48550001;
 // Folders every complete copy of the disc has.
-const DATA_FOLDERS = ['data'];
+const DATA_FOLDERS = ['fpack', 'media'];
 
 export async function sha256(bytes) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
