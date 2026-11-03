@@ -63,6 +63,8 @@ GetSurfaceLevel, XAudioCreatePcmFormat and others). `tools/unnamed_api.py` lists
 
 ## Open
 
+- A one-pixel line along the left column and top row during the fade to black after a fight, Switch only, since
+  the near-edge fix. Same A/B test as the next item.
 - A black square for an instant before a K.O. on stage 4, seen once (with the instrumented NRO), and similar earlier
   reports of a black flash in a hit. Not in the log. Next test: reach a K.O. with `draw_copy = true`.
 - The shader cache could ship in the package (the `.dk2` files are the same on every Switch) to avoid the first-time
