@@ -584,6 +584,19 @@ private:
     std::unordered_map<uint64_t, Shader> shaders_;  // by the HLSL's hash
     std::unordered_map<uint64_t, uint64_t> shader_src_;
     std::unordered_map<uint64_t, Target> targets_;
+    // BREXTREME: the last draw's color and depth target, by its surface (EnsureTarget; reset when a target goes), and
+    // its pixel shader, by g_state_generation and the stages' texture kinds (Draw): looking them up and hashing the
+    // pixel key on every draw were ~4 % of the render thread at ~2500 draws
+    struct TargetMemo {
+        Surface s;
+        Target* t = nullptr;
+    } target_memo_[2];
+    struct PixelMemo {
+        uint64_t gen = 0;
+        TexInfo info[4];
+        uint64_t pkey = 0, ph = 0;
+        const DkShader* ps = nullptr;
+    } pixel_memo_;
     std::unordered_map<uint64_t, Tex> textures_;
     std::filesystem::path cache_dir_;
     Image lut_;
@@ -1144,6 +1157,8 @@ Target* DekoBackend::FindTarget(const Surface& s, bool depth) {
 void DekoBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator it) {
     if (draw_rt_ == &it->second) draw_rt_ = nullptr;
     if (draw_ds_ == &it->second) draw_ds_ = nullptr;
+    for (TargetMemo& m : target_memo_)
+        if (m.t == &it->second) m.t = nullptr;
     Retire(it->second.img);
     Retire(it->second.fb);
     targets_.erase(it);
@@ -1151,11 +1166,16 @@ void DekoBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator i
 
 Target* DekoBackend::EnsureTarget(const Surface& s, bool depth) {
     if (!s.header) return nullptr;
+    TargetMemo& memo = target_memo_[depth];
+    if (memo.t && !std::memcmp(&memo.s, &s, sizeof(s))) return memo.t;
     uint32_t data = mem::VirtualFromPhysical(s.data), gw, gh;
     SurfaceSize(s, gw, gh);
     uint64_t key = TargetMapKey(data, depth);
     auto it = targets_.find(key);
-    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
+    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) {
+        memo = {s, &it->second};
+        return &it->second;
+    }
     if (it != targets_.end()) ReleaseTarget(it);
     Target t;
     t.depth = depth;
@@ -1290,9 +1310,11 @@ bool DekoBackend::DepthCopy(const State& s) {
     if (!s.rt.header || !s.textures[0] || !Describe(s.textures[0], d) || Format(d.format).depth || d.cube ||
         d.depth != 1)
         return false;
-    auto di = targets_.find(TargetMapKey(mem::VirtualFromPhysical(s.rt.data), true));
+    // the texture's data as a depth target first: it seldom is, and then the other lookup is not needed
     auto si = targets_.find(TargetMapKey(d.data, true));
-    if (di == targets_.end() || si == targets_.end() || di == si) return false;
+    if (si == targets_.end()) return false;
+    auto di = targets_.find(TargetMapKey(mem::VirtualFromPhysical(s.rt.data), true));
+    if (di == targets_.end() || di == si) return false;
     Target& dst = di->second;
     Target& src = si->second;
     uint64_t hv, hp;
@@ -1713,9 +1735,24 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     DrawTextures stages;
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     phase(kPhTextures);
-    PixelKey pk = MakePixelKey(s, stages.info);
-    sh.pkey = Hash(&pk, sizeof(pk));
-    EnsurePixelShader(pk, sh);
+    // the pixel key reads the render states, the shaders and the stages' kinds: with no state change since the last
+    // draw (g_state_generation) and the same kinds, it is the last draw's
+    const uint64_t pgen = gpu::g_vsc_generation_valid ? gpu::g_state_generation : 0;
+    if (pgen && pixel_memo_.ps && pixel_memo_.gen == pgen &&
+        !std::memcmp(pixel_memo_.info, stages.info, sizeof(pixel_memo_.info))) {
+        sh.pkey = pixel_memo_.pkey;
+        sh.ph = pixel_memo_.ph;
+        sh.ps = pixel_memo_.ps;
+    } else {
+        PixelKey pk = MakePixelKey(s, stages.info);
+        sh.pkey = Hash(&pk, sizeof(pk));
+        EnsurePixelShader(pk, sh);
+        pixel_memo_.gen = pgen;
+        std::memcpy(pixel_memo_.info, stages.info, sizeof(pixel_memo_.info));
+        pixel_memo_.pkey = sh.pkey;
+        pixel_memo_.ph = sh.ph;
+        pixel_memo_.ps = sh.ps;  // null (not made yet): asked again next draw
+    }
     if (!sh.vs || !sh.ps) return;
     phase(kPhShaders);
 
@@ -2240,6 +2277,7 @@ void DekoBackend::ApplySettings() {
     }
     targets_.clear();
     draw_rt_ = draw_ds_ = nullptr;
+    target_memo_[0].t = target_memo_[1].t = nullptr;
     scale_ = want;
     LOGI("deko3d: render scale %.3f", scale_);
 }
