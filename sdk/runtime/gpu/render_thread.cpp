@@ -213,14 +213,16 @@ public:
             c.d = 1;
             c.data = Put(indices, size_t(count) * 2);
         }
-        // STREET: the vertices taken now, so the title may reuse their memory at once. BREXTREME: on by default on the
-        // PC too (17 fps without it in a fight: every draw waited for the render thread); BREXTREME_DRAW_COPY=0 turns it off
+        // STREET: the vertices taken now, so the title may reuse their memory at once. BREXTREME: off, the render thread
+        // reads them from the title's memory when it draws, as the console's GPU did, and a lock of the buffer waits for
+        // it (BlockOnResource); the copy was ~1.9 ms a frame of the title thread at ~2500 draws. BREXTREME_DRAW_COPY=0/1
         static const bool env_copy = [] {
             if (const char* v = std::getenv("BREXTREME_DRAW_COPY")) g_draw_copy = std::strcmp(v, "0") != 0;
             return true;
         }();
         (void)env_copy;
-        bool copied = g_draw_copy.load(std::memory_order_relaxed) && CopyVertices(s, c, indices);
+        const bool copy = g_draw_copy.load(std::memory_order_relaxed);
+        bool copied = copy && CopyVertices(s, c, indices);
         cur_->cmds.push_back(c);
         // the batch reads these resources: once per batch for the ones the draw before in it already marked
         std::array<uint32_t, 26> used;
@@ -239,7 +241,7 @@ public:
         static const bool sync_draws = std::getenv("BREXTREME_SYNC_DRAWS") != nullptr;
         // The validated STREET path is also the default for direct EXE launches.
         static const bool consume_draws = !sync_draws;
-        if (consume_draws && !copied) {
+        if (consume_draws && copy && !copied) {
             // Wait for the worker to copy guest data into host upload buffers,
             // without forcing GPU completion after every draw.
             static bool reported = false;

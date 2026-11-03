@@ -74,8 +74,9 @@ inline std::atomic<uint64_t> g_perf_draws{0};  // draws the title made
 // the same work in the same order, with less wake-up latency on each hand-over (0: sleep at once, as before)
 inline std::atomic<uint32_t> g_render_spin_us{0};
 // STREET (performance): copy each draw's vertices when it is recorded and skip the per-draw wait for the render thread
-// (draws too big to copy, or on memory that is not there, still wait). Off: the wait on every draw, as validated on
-// Windows. The Switch reads draw_copy from its settings; elsewhere BREXTREME_DRAW_COPY=1 turns it on.
+// (draws too big to copy, or on memory that is not there, still wait). BREXTREME: off, no copy and no wait: the render
+// thread reads the vertices from the title's memory, which a lock of the buffer waits for (render_thread.cpp). The
+// Switch reads draw_copy from its settings; elsewhere BREXTREME_DRAW_COPY=0/1.
 inline std::atomic<bool> g_draw_copy{true};
 inline std::atomic<uint64_t> g_perf_copied{0}, g_perf_copied_bytes{0};
 

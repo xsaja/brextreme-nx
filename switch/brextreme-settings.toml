@@ -70,8 +70,9 @@ cpu_mhz = 0
 gpu_mhz = 0
 mem_mhz = 0
 
-# Performance: true (default) = the game copies each draw's vertices as it makes the draw and does not wait
-# for the render thread. false = it waits on every draw (slower).
+# Performance: true (default) = the game copies each draw's vertices as it makes the draw. false = no copy: the
+# render thread reads them from the game's memory later, as the Xbox's GPU did (faster; if models or effects
+# show wrong shapes or flicker, set it back to true).
 draw_copy = true
 
 # Performance: true (default) = a draw with the same constants as the previous one reuses them instead of
