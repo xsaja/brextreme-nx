@@ -33,7 +33,7 @@ bool g_stopped = false;  // HID is about to close: no more calls into it
 // diamond, turned a quarter. The left one's arrows: Left at the bottom (Xbox A), Down on the right (B), Up on the
 // left (X), Right on top (Y); the right one's: A at the bottom, X on the right, B on the left, Y on top. SL and SR,
 // now the shoulders, are the white and black buttons; L/ZL or R/ZR, at the far end, the triggers; - or + is Start
-// and the stick's click Back. HID turns the stick itself for this hold.
+// and the stick's click Back. HID does not turn the stick for this hold: Read turns it a quarter, as the diamond.
 void ReadSingle(bool right, u64 b, Pad& p) {
     constexpr u64 kLeft[8] = {HidNpadButton_Left,   HidNpadButton_Down,   HidNpadButton_Up, HidNpadButton_Right,
                               HidNpadButton_LeftSR, HidNpadButton_LeftSL, HidNpadButton_ZL, HidNpadButton_L};
@@ -58,9 +58,12 @@ void Read(PadState& s, Pad& p, int port) {
         const bool right = style & HidNpadStyleTag_NpadJoyRight;
         g_single[port] = right ? 1 : 0;
         ReadSingle(right, b, p);
+        // upright axes, held sideways: the left one's stick up is the player's left, the right one's its right
+        // (tested on the console: unturned, right crouched and up walked forward on the left one)
         HidAnalogStickState st = padGetStickPos(&s, right ? 1 : 0);
-        p.lx = int16_t(std::clamp(st.x, -32767, 32767));
-        p.ly = int16_t(std::clamp(st.y, -32767, 32767));
+        const int x = std::clamp(st.x, -32767, 32767), y = std::clamp(st.y, -32767, 32767);
+        p.lx = int16_t(right ? y : -y);
+        p.ly = int16_t(right ? -x : x);
         return;
     }
     // dpad up/down/left/right, start, back, left thumb, right thumb
