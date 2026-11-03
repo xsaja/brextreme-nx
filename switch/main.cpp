@@ -138,7 +138,9 @@ Settings DefaultSettings() {
     s.vsync = true;
     s.xbox_720p = false;  // stock 480 Xbox until 720p is tried on this title
     s.aniso = 2;  // the ground and walls seen at an angle stay sharp further away; almost free on the GPU
-    gpu::g_draw_copy = true;  // the vertices copied as each draw is made: no per-draw wait (validated on the PC)
+    // the vertices read by the render thread from the title's memory, not copied as each draw is made: 2.1 ms a frame
+    // less of the title thread on stage 4's jet side (console test 19, looked right)
+    gpu::g_draw_copy = false;
     gpu::g_track_state = true;  // the render thread compares only the render states and constants written
     gpu::g_reuse_constants = true;  // a draw with the previous draw's constants reuses their upload
     return s;
