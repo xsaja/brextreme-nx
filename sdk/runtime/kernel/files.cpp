@@ -46,6 +46,58 @@ std::string Normalize(std::string p) {
     return out;
 }
 
+uint64_t ToFileTime(fs::file_time_type t);
+
+// a host path's kind, size and time (FILETIME), as a stat gives them
+struct HostStat {
+    bool exists = false, dir = false;
+    uint64_t size = 0, time = 116444736000000000ull;
+};
+
+HostStat StatUncached(const std::string& p) {
+#ifdef __SWITCH__
+    struct stat st;
+    if (::stat(p.c_str(), &st)) return {};
+    const bool dir = S_ISDIR(st.st_mode);
+    return {true, dir, dir ? 0 : uint64_t(st.st_size), uint64_t(st.st_mtime) * 10000000ull + 116444736000000000ull};
+#else
+    std::error_code ec;
+    const fs::file_status s = fs::status(p, ec);
+    if (ec || !fs::exists(s)) return {};
+    HostStat h{true, fs::is_directory(s)};
+    if (!h.dir) h.size = fs::file_size(p, ec);
+    h.time = ToFileTime(fs::last_write_time(p, ec));
+    return h;
+#endif
+}
+
+// BREXTREME: the game's folder stands for the console's DVD, which nothing writes: its stats are taken once. On the
+// Switch every stat by path is several requests to the file system service (entry type, time stamp, the time zone's
+// conversion), and the title opens and queries each packed file again for every piece it reads: ~35 % of a stage
+// load's pause on the console. Anything that writes there drops them all (ForgetGameStats)
+std::string g_game_root;  // set once by MountDefaults, before the title runs
+std::mutex g_stat_lock;
+std::unordered_map<std::string, HostStat> g_game_stats;
+
+bool InGame(const std::string& p) {
+    const size_t n = g_game_root.size();
+    return n && p.compare(0, n, g_game_root) == 0 && (p.size() == n || p[n] == '/' || p[n] == '\\');
+}
+
+HostStat Stat(const std::string& p) {
+    if (!InGame(p)) return StatUncached(p);
+    std::lock_guard<std::mutex> lock(g_stat_lock);
+    auto [it, fresh] = g_game_stats.try_emplace(p);
+    if (fresh) it->second = StatUncached(p);
+    return it->second;
+}
+
+void ForgetGameStats(const std::string& p) {
+    if (!InGame(p)) return;
+    std::lock_guard<std::mutex> lock(g_stat_lock);
+    g_game_stats.clear();
+}
+
 // host lookup that ignores case on file systems that do not
 fs::path MatchCase(const fs::path& dir, const std::vector<std::string>& parts) {
     fs::path cur = dir;
@@ -57,7 +109,7 @@ fs::path MatchCase(const fs::path& dir, const std::vector<std::string>& parts) {
         }
         fs::path direct = cur / part;
         std::error_code ec;
-        if (fs::exists(direct, ec)) {
+        if (Stat(direct.string()).exists) {
             cur = direct;
             continue;
         }
@@ -95,6 +147,7 @@ struct File : Object {
         if (delete_on_close) {
             std::error_code ec;
             fs::remove(host, ec);
+            ForgetGameStats(host.string());
         }
     }
 };
@@ -122,29 +175,18 @@ static uint64_t OpenSize(FILE* fp, std::error_code& ec) {
     ec.clear();
     return uint64_t(st.st_size);
 }
+#endif
 static uint64_t HostSize(const fs::path& p, std::error_code& ec) {
-    struct stat st;
-    if (::stat(p.c_str(), &st)) {
-        ec = std::error_code(errno, std::generic_category());
+    const HostStat s = Stat(p.string());
+    if (!s.exists || s.dir) {
+        ec = std::make_error_code(s.exists ? std::errc::is_a_directory : std::errc::no_such_file_or_directory);
         return uint64_t(-1);
     }
     ec.clear();
-    return uint64_t(st.st_size);
+    return s.size;
 }
 
-static uint64_t HostTime(const fs::path& p) {
-    struct stat st;
-    if (::stat(p.c_str(), &st)) return 116444736000000000ull;
-    return uint64_t(st.st_mtime) * 10000000ull + 116444736000000000ull;
-}
-#else
-static uint64_t HostSize(const fs::path& p, std::error_code& ec) { return fs::file_size(p, ec); }
-
-static uint64_t HostTime(const fs::path& p) {
-    std::error_code ec;
-    return ToFileTime(fs::last_write_time(p, ec));
-}
-#endif
+static uint64_t HostTime(const fs::path& p) { return Stat(p.string()).time; }
 
 void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
     for (int i = 0; i < 4; i++) W64(out + i * 8, t);
@@ -154,9 +196,8 @@ void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
 }
 
 void FillNetworkInfo(uint32_t out, const fs::path& p) {
-    std::error_code ec;
-    bool dir = fs::is_directory(p, ec);
-    FillNetworkInfo(out, HostTime(p), dir ? 0 : HostSize(p, ec), dir);
+    const HostStat s = Stat(p.string());
+    FillNetworkInfo(out, s.time, s.dir ? 0 : s.size, s.dir);
 }
 
 void FillNetworkInfo(uint32_t out, const Disc::Entry& e) {
@@ -240,6 +281,8 @@ void MountDefaults(const std::string& game_dir, const std::string& data_dir) {
     std::lock_guard<std::mutex> lock(g_links_lock);
     fs::path d = data_dir;
     g_devices[kCdRom] = game_dir;
+    g_game_root = fs::path(game_dir).string();
+    while (g_game_root.size() > 1 && (g_game_root.back() == '/' || g_game_root.back() == '\\')) g_game_root.pop_back();
     g_devices["\\DEVICE\\HARDDISK0\\PARTITION1"] = d / "E";
     g_devices["\\DEVICE\\HARDDISK0\\PARTITION2"] = d / "C";
     g_devices["\\DEVICE\\HARDDISK0\\PARTITION3"] = d / "X";
@@ -382,8 +425,9 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         return kObjectPathNotFound;
     }
     std::error_code ec;
-    bool exists = fs::exists(host, ec);
-    bool is_dir = exists && fs::is_directory(host, ec);
+    const HostStat hs = Stat(host);
+    bool exists = hs.exists;
+    bool is_dir = hs.dir;
     bool want_dir = options & 1;
     uint32_t info = 1;  // FILE_OPENED
     if (want_dir || is_dir) {
@@ -393,6 +437,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
                 return kObjectNameNotFound;
             }
             fs::create_directories(host, ec);
+            ForgetGameStats(host);
             info = 2;
         } else if (disposition == 2) {
             IoStatus(iosb, kObjectNameCollision, 4);
@@ -449,7 +494,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
             return kInvalidParameter;
     }
     // a file in a missing folder fails as on the console: XAPI probes saves with OPEN_ALWAYS
-    if (!exists && !fs::is_directory(fs::path(host).parent_path(), ec)) {
+    if (!exists && !Stat(fs::path(host).parent_path().string()).dir) {
         IoStatus(iosb, kObjectPathNotFound, 0);
         return kObjectPathNotFound;
     }
@@ -465,6 +510,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         IoStatus(iosb, kAccessDenied, 0);
         return kAccessDenied;
     }
+    if (mode[0] == 'w') ForgetGameStats(host);  // made or emptied
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
@@ -485,8 +531,8 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     Target t = Resolve(name, root);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;
-    std::error_code ec;
-    if (host.empty() || !fs::exists(host, ec)) {
+    const HostStat hs = host.empty() ? HostStat{} : Stat(host);
+    if (!hs.exists) {
         LOG_FIRST(200, "missing %s", name.c_str());
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
@@ -494,7 +540,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
-    f->dir = fs::is_directory(host, ec);
+    f->dir = hs.dir;
     if (!f->dir) {
 #ifdef __SWITCH__
         // as in NtCreateFile: only a handle that writes may lock the file on the card
@@ -646,7 +692,8 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
     if (!f) return kInvalidHandle;
     std::error_code ec;
     uint64_t size = f->dir ? 0 : f->entry ? f->entry->size : HostSize(f->host, ec);
-    if (f->fp) {
+    // the game's own files are not written: their size is the one taken once (Stat), not asked through the handle
+    if (f->fp && !InGame(f->host.string())) {
         std::fflush(f->fp);
 #ifdef __SWITCH__
         size = OpenSize(f->fp, ec);
@@ -720,6 +767,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
 #else
                     fs::resize_file(f->host, R64(in), ec);
 #endif
+                    ForgetGameStats(f->host.string());
                 }
             }
             break;
@@ -733,6 +781,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             if (host.empty()) return kObjectPathNotFound;
             if (f->fp) std::fflush(f->fp);
             fs::rename(f->host, host, ec);
+            ForgetGameStats(f->host.string());
+            ForgetGameStats(host);
             if (ec) return kAccessDenied;
             f->host = host;
             break;
@@ -835,8 +885,7 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
 KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
     std::string name = ReadAnsiString(R32(a[0] + 4));
     Target t = Resolve(name, R32(a[0]));
-    std::error_code ec;
-    if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec)) {
+    if (t.disc ? !t.entry : t.host.empty() || !Stat(t.host).exists) {
         LOG_FIRST(200, "missing %s", name.c_str());
         return kObjectNameNotFound;
     }
@@ -849,6 +898,7 @@ KERNEL_EXPORT(195, NtDeleteFile, 1) {
     std::string host = ResolvePath(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
     std::error_code ec;
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
+    ForgetGameStats(host);
     return kSuccess;
 }
 
