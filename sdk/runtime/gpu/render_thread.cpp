@@ -47,6 +47,12 @@ constexpr uint32_t kBatchCommands = 256;
 // resource headers the render thread reads: common, data, lock, format, size
 constexpr uint32_t kHeaderBytes = 20, kHeaderSlot = 32;
 constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a copy is renewed after half a ring
+// BREXTREME: a header in a State command's bytes: its field's offset with this bit, 4 + kHeaderBytes, then the
+// header's address and its bytes as the title thread read them (Snapshot); the render thread makes the copy (Header)
+constexpr uint32_t kHeaderRecord = 0x80000000u;
+// a group of headers is sent again after this many draws even unset, so the render thread renews each copy it reads
+// before the ring comes round (256 draws make at most ~26 copies each of 32 bytes: far below half the ring)
+constexpr uint64_t kGroupRefresh = 256;
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
@@ -275,17 +281,18 @@ public:
         g_perf_capture_ns += StampNs(t);
     }
 
-    // rects and points are taken now; the copy itself, CPU or GPU, runs in order like the console's
+    // rects, points and the surfaces' headers are taken now; the copy itself, CPU or GPU, runs in order like the
+    // console's. data: the two headers' snapshots; b, c: rects and points in the batch's bytes, 1 based (0 none)
     void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects, uint32_t dst_points) override {
         const Stamp t = StampNow();
         Cmd c{Op::Copy};
         c.a = count;
-        c.b = count && src_rects ? Scratch(kernel::HostPtr(src_rects), count * 16) : 0;
-        c.c = count && dst_points ? Scratch(kernel::HostPtr(dst_points), count * 8) : 0;
         c.s1 = src;
-        c.s1.header = Header(src.header);
         c.s2 = dst;
-        c.s2.header = Header(dst.header);
+        c.data = PutHeader(src.header);
+        PutHeader(dst.header);
+        c.b = count && src_rects ? Put(kernel::HostPtr(src_rects), count * 16) + 1 : 0;
+        c.c = count && dst_points ? Put(kernel::HostPtr(dst_points), count * 8) + 1 : 0;
         cur_->cmds.push_back(c);
         Use(src.header);
         Use(dst.header);
@@ -302,7 +309,7 @@ public:
         const Stamp t = StampNow();
         Cmd c{Op::Present};
         c.s1 = front;
-        c.s1.header = Header(front.header);
+        c.data = PutHeader(front.header);
         cur_->cmds.push_back(c);
         Use(front.header);
         uint64_t id = Submit();
@@ -434,12 +441,42 @@ private:
 
     // A header as it is now. The console's push buffer takes a texture's format and address, and a surface's or vertex
     // buffer's address, when they are set; the title points the same header elsewhere before the GPU gets there.
-    uint32_t Header(uint32_t header) {
-        if (!header || !ring_) return header;
+    // BREXTREME: the title thread only takes its address and bytes (rec: 4 + kHeaderBytes, zero filled); finding and
+    // comparing its copy (Header) was ~5 % of the title thread on the console and runs on the render thread
+    void Snapshot(uint32_t header, uint8_t (&rec)[4 + kHeaderBytes]) {
+        std::memset(rec, 0, sizeof(rec));
+        std::memcpy(rec, &header, 4);
+        if (!header) return;
         // vertex buffer, index buffer and palette headers are 12 bytes: reading 20 can run off the end of the heap
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
-        uint8_t now[kHeaderBytes] = {};
-        std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
+        std::memcpy(rec + 4, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
+    }
+    // a snapshot in the batch's bytes, for a command's data (Copy, Present)
+    uint32_t PutHeader(uint32_t header) {
+        uint8_t rec[4 + kHeaderBytes];
+        Snapshot(header, rec);
+        return Put(rec, sizeof(rec));
+    }
+    // a snapshot for a State command: the render thread writes its copy's address to that field of its State
+    void HeaderAt(const void* field, uint32_t header) {
+        if (!header || !ring_) return;
+        uint8_t rec[4 + kHeaderBytes];
+        Snapshot(header, rec);
+        uint32_t head[2] = {uint32_t(At(sent_, field)) | kHeaderRecord, uint32_t(sizeof(rec))};
+        size_t at = cur_->bytes.size();
+        cur_->bytes.resize(at + 8 + sizeof(rec));
+        std::memcpy(cur_->bytes.data() + at, head, 8);
+        std::memcpy(cur_->bytes.data() + at + 8, rec, sizeof(rec));
+    }
+
+    // the render thread: the copy of a snapshot's header in the ring, its address the backend reads
+    uint32_t Resolve(const uint8_t* rec) {
+        uint32_t header;
+        std::memcpy(&header, rec, 4);
+        return Header(header, rec + 4);
+    }
+    uint32_t Header(uint32_t header, const uint8_t* now) {
+        if (!header || !ring_) return header;
         HeaderSlot& r = recent_headers_[RecentSlot(header)];
         if (r.key != header) {
             // the slot's header goes to the map with its copy, which it finds there again (same address) when it is back
@@ -490,11 +527,13 @@ private:
                     Delta(sent + off, now + off, std::min<size_t>(64, end - off));
         }
         // STREET: with state tracking a group of headers is read again only when the title set it since the last send,
-        // as the console takes a header's fields when it is set (and its copies before half the ring has gone by):
-        // reading each bound header from guest memory on every draw was ~4.5 % of the title thread on the Switch
+        // as the console takes a header's fields when it is set (and every kGroupRefresh sends, so the render thread
+        // renews its copies before the ring comes round): reading each bound header from guest memory on every draw was
+        // ~4.5 % of the title thread on the Switch
+        sends_++;
         auto stale = [&](int g, const void* field, size_t n) {
-            if (!track || StateDirty(At(s, field), n) || ring_pos_ - groups_read_[g] >= kHeaderRing / 4) {
-                groups_read_[g] = ring_pos_;
+            if (!track || StateDirty(At(s, field), n) || sends_ - groups_read_[g] >= kGroupRefresh) {
+                groups_read_[g] = sends_;
                 return true;
             }
             return false;
@@ -504,27 +543,25 @@ private:
         const bool read_streams = stale(2, &s.streams, sizeof(s.streams));
         const bool read_targets = stale(3, &s.rt, sizeof(s.rt)) | stale(4, &s.zs, sizeof(s.zs));
         CleanState();
+        // the title's header addresses as they are (sent_ keeps them so), then each set header's snapshot: the render
+        // thread puts its copy's address over the field
         if (read_textures) {
-            std::array<uint32_t, 4> textures;
-            for (size_t i = 0; i < 4; i++) textures[i] = Header(s.textures[i]);
-            Delta(&sent_.textures, &textures, sizeof(textures));
+            Delta(&sent_.textures, &s.textures, sizeof(s.textures));
+            for (size_t i = 0; i < 4; i++) HeaderAt(&sent_.textures[i], s.textures[i]);
         }
         if (read_palettes) {
-            std::array<uint32_t, 4> palettes;
-            for (size_t i = 0; i < 4; i++) palettes[i] = Header(s.palettes[i]);
-            Delta(&sent_.palettes, &palettes, sizeof(palettes));
+            Delta(&sent_.palettes, &s.palettes, sizeof(s.palettes));
+            for (size_t i = 0; i < 4; i++) HeaderAt(&sent_.palettes[i], s.palettes[i]);
         }
         if (read_streams) {
-            auto streams = s.streams;
-            for (auto& st : streams) st.vb = Header(st.vb);
-            Delta(&sent_.streams, &streams, sizeof(streams));
+            Delta(&sent_.streams, &s.streams, sizeof(s.streams));
+            for (size_t i = 0; i < s.streams.size(); i++) HeaderAt(&sent_.streams[i].vb, s.streams[i].vb);
         }
         if (read_targets) {
-            Surface rt = s.rt, zs = s.zs;
-            rt.header = Header(rt.header);
-            zs.header = Header(zs.header);
-            Delta(&sent_.rt, &rt, sizeof(rt));
-            Delta(&sent_.zs, &zs, sizeof(zs));
+            Delta(&sent_.rt, &s.rt, sizeof(s.rt));
+            Delta(&sent_.zs, &s.zs, sizeof(s.zs));
+            HeaderAt(&sent_.rt.header, s.rt.header);
+            HeaderAt(&sent_.zs.header, s.zs.header);
         }
         if (s.vs.get() != sent_.vs.get()) {
             sent_.vs = s.vs;
@@ -661,14 +698,22 @@ private:
                 static const size_t streams_at = size_t(reinterpret_cast<const uint8_t*>(&state_.streams) - s),
                                     streams_end = streams_at + sizeof(state_.streams);
                 bool vsc_changed = false, other_changed = c.vs >= 0 || c.ps >= 0;
-                for (const uint8_t* p = data; p < data + c.size;) {
+                for (const uint8_t *p = data, *next; p < data + c.size; p = next) {
                     uint32_t head[2];
                     std::memcpy(head, p, 8);
-                    std::memcpy(s + head[0], p + 8, head[1]);
-                    const size_t lo = head[0], hi = lo + head[1];
+                    next = p + 8 + head[1];
+                    size_t lo = head[0], hi = lo + head[1];
+                    if (head[0] & kHeaderRecord) {
+                        // a header's snapshot: its copy's address over the field, a change only when that differs
+                        lo = head[0] & ~kHeaderRecord, hi = lo + 4;
+                        const uint32_t at = Resolve(p + 8);
+                        if (!std::memcmp(s + lo, &at, 4)) continue;
+                        std::memcpy(s + lo, &at, 4);
+                    } else {
+                        std::memcpy(s + head[0], p + 8, head[1]);
+                    }
                     vsc_changed |= lo < vsc_end && hi > vsc_at;
                     other_changed |= !(lo >= vsc_at && hi <= vsc_end) && !(lo >= streams_at && hi <= streams_end);
-                    p += 8 + head[1];
                 }
                 if (vsc_changed) g_vsc_generation++;
                 if (other_changed) g_state_generation++;
@@ -697,8 +742,22 @@ private:
                 }
                 break;
             case Op::Clear: inner_->Clear(state_, c.a, c.size ? data : nullptr, c.b, c.c, c.f, c.d); break;
-            case Op::Copy: inner_->Copy(c.s1, c.s2, c.a, c.b, c.c); break;
-            case Op::Present: inner_->Present(c.s1); break;
+            case Op::Copy: {
+                // the headers' copies and the rects and points where the backend reads them, in the header ring
+                Surface src = c.s1, dst = c.s2;
+                src.header = Resolve(data);
+                dst.header = Resolve(data + 4 + kHeaderBytes);
+                const uint32_t rects = c.b ? Scratch(b.bytes.data() + c.b - 1, c.a * 16) : 0;
+                const uint32_t points = c.c ? Scratch(b.bytes.data() + c.c - 1, c.a * 8) : 0;
+                inner_->Copy(src, dst, c.a, rects, points);
+                break;
+            }
+            case Op::Present: {
+                Surface front = c.s1;
+                front.header = Resolve(data);
+                inner_->Present(front);
+                break;
+            }
             case Op::Sync: inner_->Sync(c.a, 0); break;
             case Op::RecordLate: inner_->RecordLate(c.a); break;
             case Op::Flush: inner_->Flush(); break;
@@ -713,7 +772,9 @@ private:
     std::vector<Range> pieces_;       // the written blocks' ranges, block by block
     std::vector<uint32_t> piece_at_;  // pieces_ of block b: [piece_at_[b], piece_at_[b + 1])
 
-    // the title's thread
+    // the render thread: the header copies in the ring (Header)
+    uint32_t ring_ = 0;  // set once before the thread starts, read by both
+    uint64_t ring_pos_ = 0;
     struct HeaderCopy {
         uint32_t at = 0;
         uint64_t made = 0;  // ring_pos_ after it was written
@@ -731,6 +792,8 @@ private:
         HeaderCopy copy;
     };
     std::array<HeaderSlot, 4096> recent_headers_{};
+
+    // the title's thread
     struct UseSlot {
         uint32_t key = 0;
         uint64_t batch = 0;
@@ -746,11 +809,10 @@ private:
         g_perf_copied_bytes.fetch_add(perf_copied_bytes_, std::memory_order_relaxed);
         perf_draws_ = perf_capture_ns_ = perf_copied_ = perf_copied_bytes_ = 0;
     }
-    uint32_t ring_ = 0;
-    uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
-    State sent_;  // the state as the render thread will have it
-    uint64_t groups_read_[5] = {};  // ring_pos_ when textures, palettes, streams, rt, zs headers were last read
+    State sent_;  // the state as the render thread will have it, but the title's own header addresses
+    uint64_t sends_ = 0;            // SendState calls
+    uint64_t groups_read_[5] = {};  // sends_ when textures, palettes, streams, rt, zs headers were last read
     std::array<uint32_t, 26> used_{};  // the resources the last draw marked used, in batch used_batch_
     uint64_t used_batch_ = 0;
     std::unordered_map<uint32_t, uint64_t> last_use_;
