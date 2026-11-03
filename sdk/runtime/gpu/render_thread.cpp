@@ -124,6 +124,12 @@ bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
 #ifdef __SWITCH__
     uint8x16_t diff = vdupq_n_u8(0);
     for (; i + 16 <= n; i += 16) diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
+    // BREXTREME: a tail behind 16 bytes or more is the last 16 bytes again, overlapping: one load each instead of the
+    // word loop below (~1 % of the title thread on the console)
+    if (i < n && n >= 16) {
+        diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + n - 16), vld1q_u8(b + n - 16)));
+        i = n;
+    }
     if (vmaxvq_u8(diff)) return false;
 #else
     __m128i diff = _mm_setzero_si128();

@@ -8,13 +8,6 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#ifdef __SWITCH__
-// switch.h wraps its headers in extern "C", the header alone does not
-extern "C" {
-#include <switch/kernel/mutex.h>
-}
-#endif
-
 #include "app/app.h"
 #include "core/diag.h"
 #include "gpu/backend.h"
@@ -91,12 +84,33 @@ gpu::State g_state;
 #define TOUCH(field) gpu::TouchState(g_state, &(field), sizeof(field))
 std::unique_ptr<gpu::Backend> g_backend;
 #ifdef __SWITCH__
-// BREXTREME: libnx's recursive mutex itself: std::recursive_mutex goes through pthreads first, and every HLE call takes
-// this lock (the layers were ~1 % of the title thread on the console)
+// BREXTREME: every HLE call takes this lock, nearly always on the title thread with nobody else wanting it: libnx's
+// recursive mutex (and before it std::recursive_mutex over pthreads) cost ~4.6 % of that thread on the console. Here
+// one compare-and-swap to take it and a release store to let it go; a thread that finds it held yields until it is free.
+// The owner is the thread's TLS block (tpidrro_el0, as libnx's armGetTls)
 struct HleLock {
-    RMutex m{};
-    void lock() { rmutexLock(&m); }
-    void unlock() { rmutexUnlock(&m); }
+    std::atomic<uintptr_t> owner{0};
+    uint32_t depth = 0;  // the owner's
+    static uintptr_t Self() {
+        uintptr_t t;
+        __asm__("mrs %0, tpidrro_el0" : "=r"(t));
+        return t;
+    }
+    void lock() {
+        const uintptr_t me = Self();
+        if (owner.load(std::memory_order_relaxed) == me) {
+            depth++;
+            return;
+        }
+        for (uintptr_t free = 0; !owner.compare_exchange_weak(free, me, std::memory_order_acquire,
+                                                             std::memory_order_relaxed);
+             free = 0)
+            std::this_thread::yield();
+        depth = 1;
+    }
+    void unlock() {
+        if (--depth == 0) owner.store(0, std::memory_order_release);
+    }
 };
 #else
 using HleLock = std::recursive_mutex;
