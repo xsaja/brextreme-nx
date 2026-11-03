@@ -225,6 +225,10 @@ const char* kVsEpilogue = R"(
     // of the far edges on D3D12's, which upscaled leaves the last host columns and rows undrawn
     // surf.w set: a point, which stays put since pulled out it would leave the target
     if (surf.w == 0 && abs(p.x - (surf.x - 0.5)) < 1e-3) p.x = surf.x;
+    // BREXTREME: and those drawn half a pixel down-right start half a pixel in from the near edges: the first host
+    // column and row stay undrawn upscaled (the cinematic bars' top row and left columns)
+    if (surf.w == 0 && abs(p.x - 0.5) < 1e-3) p.x = 0;
+    if (surf.w == 0 && abs(p.y - 0.5) < 1e-3) p.y = 0;
     if (surf.w == 0 && abs(p.y - (surf.y - 0.5)) < 1e-3) p.y = surf.y;
     q.x = p.x * 2 / surf.x - 1;
     q.y = 1 - p.y * 2 / surf.y;
@@ -789,6 +793,9 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
     float2 sp = (float2(cp.x, -cp.y) / cp.w + 1) * 0.5 * surf.xy;
     if (surf.w == 0 && abs(sp.x - (surf.x - 0.5)) < 1e-3) cp.x = cp.w;
     if (surf.w == 0 && abs(sp.y - (surf.y - 0.5)) < 1e-3) cp.y = -cp.w;
+    // and half a console pixel in from the near edges (as kVsEpilogue)
+    if (surf.w == 0 && abs(sp.x - 0.5) < 1e-3) cp.x = -cp.w;
+    if (surf.w == 0 && abs(sp.y - 0.5) < 1e-3) cp.y = cp.w;
     o.pos = cp;
     o.d0 = saturate(oD0);
     o.d1 = saturate(oD1);
