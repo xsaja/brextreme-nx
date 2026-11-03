@@ -19,3 +19,5 @@ foreach ($f in $files) {
 Get-ChildItem -Recurse -Filter pgo.gcda $build | Remove-Item
 $gcda = @(Get-ChildItem -Recurse -Filter *.gcda $build)
 Write-Host "$($gcda.Count) .gcda files in build-switch"
+# ninja does not see the .gcda files: without this the next PGO=use build only links the objects of the old profile
+Get-ChildItem -Recurse -Filter *.o (Join-Path $build 'CMakeFiles\brextreme.dir') | Remove-Item
