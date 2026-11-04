@@ -107,7 +107,8 @@ export async function identifyGame(files, manifest) {
   return { xbeHash, xbeSize: xbe.length, titleId, build, tested: Boolean(exact), complete, game };
 }
 
-// release: { manifest, nro, settings, licenses } (Uint8Arrays apart from manifest)
+// release: { manifest, nro, settings, licenses, shaders } (Uint8Arrays apart from manifest; shaders: [{ name, bytes }],
+// the shader cache made on a console, so the first fights do not stutter; it goes into updates too, as it follows the NRO)
 // sink: { write(Uint8Array), close() } receiving the zip file
 // onSize(bytes) is called with the exact size of the zip before the first byte.
 // update: only the program and its licences, for a folder that is already on
@@ -132,6 +133,7 @@ export async function createPackage(files, release, sink, log = () => {}, progre
     { path: `${ROOT}/brextreme.nro`, bytes: release.nro },
     ...(update ? [] : [{ path: `${ROOT}/brextreme-settings.toml`, bytes: release.settings }]),
     { path: `${ROOT}/LICENSES.txt`, bytes: release.licenses },
+    ...(release.shaders || []).map((s) => ({ path: `${ROOT}/shadercache/${s.name}`, bytes: s.bytes })),
   ];
   onSize(zipSize([
     ...fixed.map((f) => ({ path: f.path, size: f.bytes.length })),

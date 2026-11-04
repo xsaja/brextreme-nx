@@ -56,7 +56,7 @@ tools\package_switch.ps1
 ```
 
 writes `switch_sd\switch\brextreme-nx\` beside the repo: the NRO, the default `brextreme-settings.toml`,
-`LICENSES.txt` and an empty `game\` folder. `-Build build-switch-pgo` packages the instrumented NRO. It only replaces
+`LICENSES.txt` and an empty `game\` folder. `-Build build-switch-pgo` packages the instrumented NRO. When `installer/release/shadercache/` exists (the `shadercache` folder a console made in play, listed in `installer/release/manifest.json`), it goes in too, and the installer page adds it to its zip. It only replaces
 its own files: logs a tester copied there stay. Run `python tools/make_licenses.py` first when a license changes.
 
 ## The console profiler

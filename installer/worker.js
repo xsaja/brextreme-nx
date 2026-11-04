@@ -81,15 +81,17 @@ self.onmessage = async ({ data }) => {
       throw new Error(t('notSupported', { hash: xbeHash }));
     }
     log(t('downloadingBuild'));
-    const [nro, settings, licenses] = await Promise.all([
+    const [nro, settings, licenses, ...cache] = await Promise.all([
       fetchBytes(programPath(build)),
       fetchBytes(`./release/${build.settings}`),
       fetchBytes('./release/LICENSES.txt'),
+      ...(manifest.shadercache || []).map((name) => fetchBytes(`./release/shadercache/${name}`)),
     ]);
+    const shaders = (manifest.shadercache || []).map((name, i) => ({ name, bytes: cache[i] }));
     if ((await sha256(nro)) !== build.nro_sha256) {
       throw new Error(t('buildMismatch'));
     }
-    const result = await createPackage(files, { manifest, nro, settings, licenses }, sink, log, progress,
+    const result = await createPackage(files, { manifest, nro, settings, licenses, shaders }, sink, log, progress,
       (size) => postMessage({ type: 'size', size }), { update: Boolean(data.update) });
     postMessage({ type: 'done', result });
   } catch (error) {

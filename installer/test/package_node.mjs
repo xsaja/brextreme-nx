@@ -78,6 +78,7 @@ const release = {
   nro: new Uint8Array([0x4e, 0x52, 0x4f, 0x30]),
   settings: new TextEncoder().encode('fps_cap = 30\n'),
   licenses: new TextEncoder().encode('licences\n'),
+  shaders: [{ name: 'abc_2.dk2', bytes: new Uint8Array([7, 8]) }],
 };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brextreme-nx-test-'));
 
@@ -105,6 +106,7 @@ expect(JSON.stringify(fullZip.entries) === JSON.stringify([
   'brextreme-nx/brextreme.nro 4',
   'brextreme-nx/brextreme-settings.toml 13',
   'brextreme-nx/LICENSES.txt 9',
+  'brextreme-nx/shadercache/abc_2.dk2 2',
   'brextreme-nx/game/default.xbe 4096',
   'brextreme-nx/game/fpack/cmn0000.fpk 3',
   'brextreme-nx/game/media/bgm.xwb 2',
@@ -115,9 +117,9 @@ expect(JSON.stringify(fullZip.entries) === JSON.stringify([
 const upd = path.join(dir, 'brextreme-nx-update.zip');
 await createPackage([game[0]], release, fileSink(upd), () => {}, () => {}, (s) => (size = s), { update: true });
 const updZip = zipEntries(upd);
-expect(updZip.crcOk && fs.statSync(upd).size === size && updZip.entries.length === 2
+expect(updZip.crcOk && fs.statSync(upd).size === size && updZip.entries.length === 3
   && !updZip.entries.some((e) => e.includes('brextreme-settings.toml')),
-  'update package: program and licences only (settings kept), from default.xbe alone');
+  'update package: program, licences and shader cache only (settings kept), from default.xbe alone');
 
 let refused = false;
 try {
@@ -126,6 +128,12 @@ try {
   refused = true;
 }
 expect(refused, 'a full package needs the disc\'s fpack and media folders');
+
+// the shader cache the manifest lists is the one in release/shadercache, file for file
+const listed = JSON.parse(fs.readFileSync(new URL('../release/manifest.json', import.meta.url))).shadercache || [];
+const cacheDir = new URL('../release/shadercache/', import.meta.url);
+const onDisk = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).sort() : [];
+expect(JSON.stringify(listed) === JSON.stringify(onDisk), `release/manifest.json lists the ${onDisk.length} files of release/shadercache`);
 
 const real = process.argv[2];
 if (real) {
