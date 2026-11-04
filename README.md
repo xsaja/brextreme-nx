@@ -23,36 +23,36 @@ with the older XDK 5233 libraries (see [docs/notes.md](docs/notes.md)).
 
 ## What works
 
-Tested on a Switch (Atmosphère, title mode), handheld, at the console's own clocks:
+Tested on a Switch (Atmosphère, title mode), handheld and docked, at the console's own clocks:
 
 - Boot, the Hudson logo and the intro movie, the menus, Arcade and Training, the arcade prologue movies, saving and loading
   (also from the Options menu)
-- Fights at **60 fps** at 1280x720, with sound and music: the heaviest scene measured (stage 4, facing the jet, with
-  its smoke) holds 60.0
+- Fights at **60 fps** with sound and music: handheld at 1280x720 the heaviest scene measured (stage 4, facing the jet,
+  with its smoke) holds 60.0; docked at 1920x1080 fights average 59.6
 - Two players on one console: a pair of Joy-Cons split into two pads held sideways, or any two controllers
 - Stage loads of about a third of a second
 - Leaving from sphaira without errors
 
-Not checked since the latest changes: docked play. Known: the windows of the yqm building on stage 5 flicker while
+Known: the windows of the yqm building on stage 5 flicker while
 the camera moves, as they do on a real Xbox (xemu shows it too).
 
 ## Installation
 
 > [!TIP]
-> The installer page (`installer/`) builds `brextreme-nx.zip` from your disc image or game folder; extract it into
+> **Installer page: [xsaja.github.io/brextreme-nx](https://xsaja.github.io/brextreme-nx/)** builds `brextreme-nx.zip` from your disc image or game folder; extract it into
 > `sdmc:/switch/`. Everything runs in your browser: your game files are never uploaded.
 
 By hand:
 
 1. Copy the `brextreme-nx` folder of the package to `SD:/switch/brextreme-nx/` (`brextreme.nro`,
-   `brextreme-settings.toml`, `LICENSES.txt`).
+   `brextreme-settings.toml`, `LICENSES.txt`, `shadercache/`).
 2. Copy the files of your disc to `SD:/switch/brextreme-nx/game/`: `default.xbe` and the `chr`, `cmn`, `fpack`,
    `game`, `media`, `movie` and `stg` folders (about 740 MB).
 3. Start it in **title mode** (hold R while starting a game and pick it in hbmenu, or use sphaira or a forwarder).
    Applet mode (the album) does not have enough memory and says so.
 
-The deko3d shaders are compiled the first time each one is seen (about a quarter of a second each, a short stutter)
-and kept in `shadercache/`; after that they load at once.
+The package carries the deko3d shaders a console made in play (`shadercache/`). One it does not have is compiled the
+first time it is seen (about a quarter of a second, a short stutter) and kept there.
 
 ## Controls
 
