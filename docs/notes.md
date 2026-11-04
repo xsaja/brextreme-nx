@@ -52,8 +52,8 @@ GetSurfaceLevel, XAudioCreatePcmFormat and others). `tools/unnamed_api.py` lists
 
 ## Ruled out
 
-- **Depth rounding** for the yqm windows (an exact-depth experiment, `BREXTREME_EXACT_DEPTH`): no change; it is the
-  game, see [fixes.md](fixes.md).
+- **Depth rounding** for the yqm windows (an exact-depth experiment, `BREXTREME_EXACT_DEPTH`): no change; the cause
+  is still open, see [fixes.md](fixes.md).
 - **Triangles behind the camera** for stage 1's wedges (`BREXTREME_NEG_W_DROP`): no change; it was far plane clipping.
 - **A wrong bone index** for the same wedges: every vertex of that program uses bone 0.
 - **Fog** for the same wedges: linear fog 1000–65000, almost none at that distance on the Xbox too.

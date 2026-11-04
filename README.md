@@ -34,7 +34,7 @@ Tested on a Switch (Atmosphère, title mode), handheld and docked, at the consol
 - Leaving from sphaira without errors
 
 Known: the windows of the yqm building on stage 5 flicker while
-the camera moves, as they do on a real Xbox (xemu shows it too).
+the camera moves. The original Xbox does not do this; xemu and another port do it too, and the cause is not found yet.
 
 ## Installation
 

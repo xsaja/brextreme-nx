@@ -13,7 +13,7 @@ One row per milestone. "Console N" is the Nth test on a real Switch (handheld, s
 | 2026-10-29 | Ryujinx | First NRO: intro, title and demo fights drawn right, no errors |
 | 2026-10-29 | Console 1 | Plays. Save fails (file size of an open file), arcade prologue flickers, fights at 49–55 fps |
 | 2026-10-29 | Console 2–3 | Saves work, crash after a K.O. fixed (write-combined view), movies at 30 fps |
-| 2026-10-29 | Console 4–5 | Video recording works; profiler on the console; yqm windows found to flicker on a real Xbox too |
+| 2026-10-29 | Console 4–5 | Video recording works; profiler on the console; yqm windows flicker in xemu too (not on the original Xbox) |
 | 2026-10-29 | PC | Stage 1's sky wedges (depth clamp), D3D12's black shadows, the cathedral's flat floor |
 | 2026-10-29 | Console 6 | Sky and cathedral right on the console |
 | 2026-10-30 | Console 7–8 | Render thread 9.5 → 7.1 µs a draw (constants); the title thread becomes the limit |

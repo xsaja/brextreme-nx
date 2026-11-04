@@ -113,11 +113,11 @@ showed on the console.
   shader cache is rebuilt.
 - **Checked**: built; not yet seen on the console.
 
-### Not a bug: the windows of the yqm building
+### Open: the windows of the yqm building
 
-The lit windows on stage 5 flicker while the camera moves. The two layers are not coplanar (half a unit apart, far
-from the camera), exact depth did not change it, and the same flicker shows in xemu and in another port. Left as the
-game does it.
+The lit windows on stage 5 flicker while the camera moves. The original Xbox does not show it; xemu and another port
+do. The two layers are not coplanar (half a unit apart, far from the camera) and exact depth did not change it, so
+whatever the console's GPU does differently is not found yet.
 
 ## Input
 
