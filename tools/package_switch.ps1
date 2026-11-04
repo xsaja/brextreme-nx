@@ -18,4 +18,10 @@ or an .iso image of the disc. They are the same files as the assets folder of th
 
 # every license of what the NRO carries (tools/make_licenses.py writes it)
 Copy-Item (Join-Path $root 'LICENSES.txt') $out -Force
+
+# the shaders a console made in play (switch/shadercache, copied from sdmc:/switch/brextreme-nx/shadercache): the .dk2
+# files are the same on every Switch, so a player starts without the first-time stutters. Rebuild it when shaders.cpp
+# changes how shaders are made.
+$cache = Join-Path $root 'switch\shadercache'
+if (Test-Path $cache) { Copy-Item $cache $out -Recurse -Force }
 Get-ChildItem -Recurse $out | Select-Object FullName, Length
