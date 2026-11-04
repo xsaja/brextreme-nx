@@ -36,6 +36,8 @@ Tested on a Switch (Atmosphère, title mode), handheld and docked, at the consol
 Known: the windows of the yqm building on stage 5 flicker while
 the camera moves. The original Xbox does not do this; xemu and another port do it too, and the cause is not found yet.
 
+A black square shows up on screen for an instant right before a K.O. It has happened only about twice in 30 test sessions, so it hasn’t been captured yet and the cause is still unknown. It may be related to the shader cache.
+
 ## Installation
 
 > [!TIP]
