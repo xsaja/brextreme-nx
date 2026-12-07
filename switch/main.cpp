@@ -247,6 +247,13 @@ float RenderScale(uint32_t guest_height) {
     return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
 }
 
+float RenderScaleX(uint32_t guest_width, uint32_t guest_height) {
+    const float y = RenderScale(guest_height);
+    if (!guest_width || !guest_height) return y;
+    const float shown = Widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    return y * shown / (float(guest_width) / float(guest_height));
+}
+
 std::filesystem::path ExeDir() { return std::filesystem::path(kDir); }
 
 int Instance() { return 0; }

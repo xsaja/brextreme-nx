@@ -39,6 +39,9 @@ struct Mode {
 Mode Desktop();
 Mode Output();
 float RenderScale(uint32_t guest_height);
+// host pixels per console pixel across: RenderScale's, times the shown aspect (16:9 or 4:3, as Widescreen) over the
+// console's. Targets are then made at the output's own width, not at RenderScale's and stretched when shown
+float RenderScaleX(uint32_t guest_width, uint32_t guest_height);
 // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
 bool Widescreen();
 // the two letters of the host's own language ("es", "en"...), "" if unknown: language = "auto" follows it
