@@ -6,6 +6,14 @@ namespace brextreme {
 void Pad(int port, input::Pad& pad);  // diagnostics.cpp: pad_script.cpp's presses, then the L3 + R3 mark
 void Opened(const char* path);         // diagnostics.cpp: stage, fighter and movie lines in the log
 }
+#ifdef __SWITCH__
+namespace menu {
+void Draw(double fps);  // switch/menu.cpp: the in-game menu, L3 + R3
+}
+#define BREXTREME_UI menu::Draw
+#else
+#define BREXTREME_UI nullptr
+#endif
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
@@ -24,7 +32,7 @@ const app::GameInfo app::kGame = {
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up
     .message = nullptr,                   // window messages first; true takes one
-    .ui = nullptr,                        // ImGui drawing each frame
+    .ui = BREXTREME_UI,                   // ImGui drawing each frame
     .pad = brextreme::Pad,                // scripted test presses, none unless asked for; L3 + R3 marks the log
     .rumble = nullptr,                    // changes a rumble before it is set
     .opened = brextreme::Opened,          // stage, fighter and movie lines in the log

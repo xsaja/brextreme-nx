@@ -41,7 +41,18 @@ if(EXISTS ${GEN}/x86_func_mapping.cpp)
         list(APPEND GEN_SOURCES ${GEN}/x86_recomp.${i}.cpp)
     endforeach()
 endif()
-file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/build_info.h CONTENT "#define BREXTREME_NX_BUILD \"switch-0.1.0\"\n")
+# the version: the log, the NACP and what the updater compares with GitHub's latest release (tag vX.Y.Z)
+set(BREXTREME_VERSION "0.2.0")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/build_info.h
+    CONTENT "#define BREXTREME_VERSION \"${BREXTREME_VERSION}\"\n#define BREXTREME_NX_BUILD \"switch-${BREXTREME_VERSION}\"\n")
+# the updater's HTTPS: devkitPro's switch-curl (over the console's own SSL service). From the toolchain in use, or from
+# another devkitPro install on this PC
+find_library(CURL_A NAMES libcurl.a PATHS $ENV{DEVKITPRO}/portlibs/switch/lib /c/devkitPro/portlibs/switch/lib
+    C:/devkitPro/portlibs/switch/lib NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+if(NOT CURL_A)
+    message(FATAL_ERROR "No libcurl.a for the Switch: install devkitPro's switch-curl")
+endif()
+get_filename_component(CURL_INCLUDE ${CURL_A}/../../include ABSOLUTE)
 # the time of each build, in the log's first line (which NRO ran)
 add_custom_target(build_stamp COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/build_stamp.h
     -P ${CMAKE_CURRENT_SOURCE_DIR}/stamp.cmake BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/build_stamp.h)
@@ -89,6 +100,7 @@ endif()
 set_source_files_properties(${IMGUI_SOURCES} PROPERTIES COMPILE_DEFINITIONS IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
 set_source_files_properties(${HOST_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${HOST}/compat/crt.h")
 set_source_files_properties(${HOST}/vk_shader.cpp PROPERTIES COMPILE_DEFINITIONS ENABLE_HLSL)
+set_source_files_properties(${HOST}/update.cpp PROPERTIES INCLUDE_DIRECTORIES ${CURL_INCLUDE} COMPILE_DEFINITIONS CURL_STATICLIB)
 
 # the host and runtime alone, to find their compile errors before the long build of the recompiled code
 add_library(brextreme_host_check OBJECT ${HOST_SOURCES} ${IMGUI_SOURCES} ${HOST}/switch_elf_stubs.c)
@@ -139,11 +151,11 @@ if(HAVE_GEN)
         ${NVK_SDK}/lib/libvulkan.a
         ${NVK_ARCHIVES}
         ${NVK_RLIBS}
-        zstd expat z nx stdc++ m pthread
+        ${CURL_A} zstd expat z nx stdc++ m pthread
         -Wl,--end-group)
 
     nx_generate_nacp(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/brextreme.nacp
-        NAME "Bloody Roar Extreme" AUTHOR "xsaja" VERSION "0.1.0")
+        NAME "Bloody Roar Extreme" AUTHOR "xsaja" VERSION "${BREXTREME_VERSION}")
     set(ICON ${HOST}/icon.jpg)
     if(EXISTS ${ICON})
         nx_create_nro(brextreme NACP ${CMAKE_CURRENT_BINARY_DIR}/brextreme.nacp ICON ${ICON})

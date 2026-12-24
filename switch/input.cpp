@@ -14,6 +14,7 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "host.h"
+#include "menu.h"
 
 namespace input {
 
@@ -134,6 +135,7 @@ Pad Poll(int port) {
         std::lock_guard lock(g_lock);
         Read(g_pads[port], p, port);
     }
+    menu::Filter(port, p);
     // outside the lock: the screen takes over until the player leaves it
     if (port == 0 && p.connected && g_single[0] < 0 && !g_stopped) ControllersScreen(p);
     if (app::kGame.pad) app::kGame.pad(port, p);
@@ -144,6 +146,7 @@ Pad Poll(int port) {
 void Rumble(int port, uint16_t left, uint16_t right) {
     if (app::kGame.rumble) app::kGame.rumble(port, left, right);
     if (port < 0 || port > 3) return;
+    if (!host::Vibration()) left = right = 0;
     std::lock_guard lock(g_lock);
     if (g_stopped) return;
     if (const int side = g_single[port]; side >= 0) {
@@ -173,12 +176,16 @@ void Stop() {
 
 uint64_t NavButtons() {
     std::lock_guard lock(g_lock);
-    return !g_stopped && padIsConnected(&g_pads[0]) ? padGetButtons(&g_pads[0]) : 0;
+    if (g_stopped) return 0;
+    // read here too: the menu keeps working while the game is not polling
+    PadState& s = g_pads[menu::Port()];
+    padUpdate(&s);
+    return padIsConnected(&s) ? padGetButtons(&s) : 0;
 }
 
 void NavStick(float& x, float& y) {
     std::lock_guard lock(g_lock);
-    HidAnalogStickState l = padGetStickPos(&g_pads[0], 0);
+    HidAnalogStickState l = padGetStickPos(&g_pads[menu::Port()], 0);
     x = l.x / 32767.0f;
     y = l.y / 32767.0f;
 }

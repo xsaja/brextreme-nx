@@ -14,9 +14,24 @@ fps_cap = 60
 # shaders, a few seconds) or "vulkan" (NVK, slower). If something looks wrong, try "vulkan".
 renderer = "deko3d"
 
-# deko3d only: true adds SMAA anti-aliasing over each frame (slightly smoother edges). It costs about 5 ms of GPU
-# a frame in handheld; docked it may drop frames. Off by default.
-smaa = false
+# Most of these settings can be changed while playing: L3 + R3 (press both sticks) opens the menu.
+
+# deko3d only: anti-aliasing over each frame (smoother edges). "off" (default), "fxaa" or
+# "smaa". They cost GPU time for a small gain, and docked they may lower the frame rate: best left off.
+antialiasing = "off"
+
+# deko3d only: sharpening (AMD RCAS) in %, 0 (default) to 100. The same cost and small gain.
+sharpness = 0
+
+# true: the frame rate in a corner of the screen.
+show_fps = false
+
+# true (default): the controllers rumble.
+vibration = true
+
+# true (default): when the game starts it asks GitHub whether there is a newer version and says so on screen. It never
+# downloads anything by itself: that is the menu's Update tab.
+update_check = true
 
 # deko3d only: true (default) writes each draw's data to CPU-cached memory (faster).
 # If you see broken shapes or flickering with deko3d, try false.
@@ -75,10 +90,10 @@ mem_mhz = 0
 # show wrong shapes or flicker).
 draw_copy = false
 
-# Picture: true = 16:9 view: the fights show more to the sides instead of a stretched picture; the HUD and menus
-# keep their 4:3 shape in the middle and full screen fades cover it all (in testing: some stages may show their
-# edges). false (default) = the 4:3 picture stretched to the screen, as the game draws it.
-wide_view = false
+# Picture: true (default) = 16:9 view: the fights show more to the sides instead of a stretched picture; the HUD and
+# menus keep their 4:3 shape in the middle and full screen fades cover it all (some stages may show their edges).
+# false = the 4:3 picture stretched to the screen, as the game draws it.
+wide_view = true
 
 # Performance: true (default) = a draw with the same constants as the previous one reuses them instead of
 # uploading them again. false = always upload them.

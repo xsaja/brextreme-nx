@@ -1,5 +1,6 @@
 // What the log needs to place a report: the stage, the fighters and the movies as the game opens their files, and a
-// mark the player sets with L3 + R3 (both stick clicks) when something shows too fast to photograph.
+// mark the player sets with L3 + R3 (both stick clicks) when something shows too fast to photograph. On the Switch
+// those buttons open the menu, which writes the mark itself (switch/menu.cpp).
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -78,11 +79,13 @@ void Opened(const char* path) {
 // GameInfo::pad: the scripted presses, then L3 + R3 pressed together on any pad writes a numbered mark
 void Pad(int port, input::Pad& pad) {
     ScriptPad(port, pad);
+#ifndef __SWITCH__
     static std::atomic<uint32_t> held{0}, marks{0};
     const bool both = (pad.buttons & 0xC0) == 0xC0;  // left thumb 0x40, right thumb 0x80
     const uint32_t bit = 1u << (port & 31);
     if (both && !(held.fetch_or(bit) & bit)) LOGR("MARK %u (player %d)", marks.fetch_add(1) + 1, port + 1);
     if (!both) held.fetch_and(~bit);
+#endif
 }
 
 }  // namespace brextreme

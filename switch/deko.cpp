@@ -30,6 +30,7 @@
 #include <vector>
 
 #include <dxgiformat.h>
+#include <imgui.h>
 
 #include "core/diag.h"
 #include "app/app.h"
@@ -42,6 +43,7 @@
 #include "gpu/vertex.h"
 #include "host.h"
 #include "kernel/kernel.h"
+#include "menu.h"
 #include "kernel/memory.h"
 #include "uam_api.h"
 #include "vk_shader.h"
@@ -109,6 +111,105 @@ O vs(uint id : SV_VertexID) {
     return o;
 }
 float psmain(O i) : SV_Depth { return img.SampleLevel(ps, i.uv, 0); }
+)";
+
+// Two light passes over the game's frame, both a full screen triangle. fxaa_ps is FXAA's method (Timothy Lottes):
+// along each edge of brightness, the pixel moves towards the other side by how near the edge's end is. rcas_ps scales
+// the frame to the screen with FidelityFX RCAS (AMD, MIT): the most sharpening the four neighbours allow without
+// leaving their range; then the gamma ramp, as the blit. No fwidth here: uam loses its vertical part.
+const char* kPostHlsl = R"(
+cbuffer B : register(b1) { float4 px; float4 opts; };
+Texture2D img : register(t0);
+Texture2D lut : register(t1);
+SamplerState ls : register(s0);
+SamplerState ps : register(s1);
+struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; };
+O post_vs(uint id : SV_VertexID) {
+    O o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.p = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+float3 At(float2 uv) { return img.SampleLevel(ls, uv, 0).rgb; }
+float Luma(float2 uv) { return dot(At(uv), float3(0.299, 0.587, 0.114)); }
+float4 fxaa_ps(O i) : SV_Target {
+    float2 t = px.xy;
+    float4 mid = img.SampleLevel(ls, i.uv, 0);
+    float m = dot(mid.rgb, float3(0.299, 0.587, 0.114));
+    float n = Luma(i.uv + float2(0, -t.y)), s = Luma(i.uv + float2(0, t.y));
+    float w = Luma(i.uv + float2(-t.x, 0)), e = Luma(i.uv + float2(t.x, 0));
+    float hi = max(m, max(max(n, s), max(w, e))), lo = min(m, min(min(n, s), min(w, e)));
+    float range = hi - lo;
+    if (range < max(0.05, hi * 0.125)) return mid;
+    float nw = Luma(i.uv - t), se = Luma(i.uv + t);
+    float ne = Luma(i.uv + float2(t.x, -t.y)), sw = Luma(i.uv + float2(-t.x, t.y));
+    float across = abs(nw + sw - 2 * w) + 2 * abs(n + s - 2 * m) + abs(ne + se - 2 * e);
+    float down = abs(nw + ne - 2 * n) + 2 * abs(w + e - 2 * m) + abs(sw + se - 2 * s);
+    bool flat_edge = across >= down;  // the edge runs left to right
+    float a = flat_edge ? n : w, b = flat_edge ? s : e;
+    float ga = abs(a - m), gb = abs(b - m);
+    float side = ga >= gb ? -1.0 : 1.0;
+    float2 off = flat_edge ? float2(0, t.y * side) : float2(t.x * side, 0);
+    float2 dir = flat_edge ? float2(t.x, 0) : float2(0, t.y);
+    float edge = 0.5 * (m + (ga >= gb ? a : b)), stop = 0.25 * max(ga, gb);
+    float2 at = i.uv + off * 0.5;
+    float d0 = 1, d1 = 1, l0 = 0, l1 = 0;
+    bool end0 = false, end1 = false;
+    [loop] for (int k = 0; k < 8; k++) {
+        float jump = k < 3 ? 1.0 : (k < 6 ? 2.0 : 4.0);
+        if (!end0) {
+            l0 = Luma(at - dir * d0) - edge;
+            end0 = abs(l0) >= stop;
+            if (!end0) d0 += jump;
+        }
+        if (!end1) {
+            l1 = Luma(at + dir * d1) - edge;
+            end1 = abs(l1) >= stop;
+            if (!end1) d1 += jump;
+        }
+        if (end0 && end1) break;
+    }
+    float near_end = d0 < d1 ? l0 : l1;
+    float move = (near_end < 0) != (m < edge) ? 0.5 - min(d0, d1) / (d0 + d1) : 0.0;
+    float soft = saturate(abs((2 * (n + s + w + e) + nw + ne + sw + se) / 12 - m) / range);
+    soft = soft * soft * (3 - 2 * soft);
+    move = max(move, soft * soft * 0.6);
+    return float4(At(i.uv + off * move), mid.a);
+}
+float4 rcas_ps(O i) : SV_Target {
+    float2 t = px.xy;
+    float3 b = At(i.uv + float2(0, -t.y)), d = At(i.uv + float2(-t.x, 0)), e = At(i.uv);
+    float3 f = At(i.uv + float2(t.x, 0)), h = At(i.uv + float2(0, t.y));
+    float3 lo = min(min(b, d), min(f, h)), hi = max(max(b, d), max(f, h));
+    float3 under = min(lo, e) / max(4 * hi, 1e-4);
+    float3 over = (1 - max(hi, e)) / min(4 * lo - 4, -1e-4);
+    float3 lobes = max(-under, over);
+    float lobe = max(-0.1875, min(max(lobes.r, max(lobes.g, lobes.b)), 0)) * opts.y;
+    float3 c = saturate((lobe * (b + d + h + f) + e) / (4 * lobe + 1));
+    if (opts.x > 0) c = float3(lut.SampleLevel(ps, float2(c.r, 0.5), 0).r, lut.SampleLevel(ps, float2(c.g, 0.5), 0).g, lut.SampleLevel(ps, float2(c.b, 0.5), 0).b);
+    return float4(c, 1);
+}
+)";
+
+// ImGui's triangles: positions in pixels, the font's coverage in the texture's alpha
+const char* kUiHlsl = R"(
+cbuffer B : register(b1) { float4 scale; };
+Texture2D img : register(t0);
+SamplerState ls : register(s0);
+struct I {
+    float2 v0 : ATTR0;
+    float2 v1 : ATTR1;
+    float4 v2 : ATTR2;
+};
+struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 c : TEXCOORD1; };
+O ui_vs(I i) {
+    O o;
+    o.p = float4(i.v0.x * scale.x - 1, 1 - i.v0.y * scale.y, 0, 1);
+    o.uv = i.v1;
+    o.c = i.v2;
+    return o;
+}
+float4 ui_ps(O i) : SV_Target { return i.c * img.SampleLevel(ls, i.uv, 0); }
 )";
 
 // SMAA 1x (third_party/smaa, MIT) over the game's frame before it is scaled to the screen: luma edges, blending
@@ -515,6 +616,9 @@ private:
     // present
     void EnsureSwapchain();
     void DrawFrame(Image* src, int image);
+    void InitUi();
+    void DrawUi(int image);
+    Image* Fxaa(Image& src);
     Image* Smaa(Image& src);
     void SmaaShaders();
     bool SmaaPass(int pass, Image& dst, Image* const* tex, uint32_t n, const float rt[4]);
@@ -602,9 +706,15 @@ private:
     std::filesystem::path cache_dir_;
     Image lut_;
     Image dummy_[3];  // 2D, 3D, cube
-    // SMAA (host::Smaa): its targets at the game frame's scaled size, its two lookup tables, its three shader pairs
+    // the anti-aliasing (host::Antialiasing), FXAA as pass 3 into smaa_out_. SMAA: its targets at the game frame's scaled size, its two lookup tables, its three shader pairs
     Image smaa_edges_, smaa_blend_, smaa_out_, smaa_area_, smaa_search_;
-    const DkShader* smaa_shaders_[6] = {};
+    const DkShader* smaa_shaders_[8] = {};
+    const DkShader* rcas_[2] = {};
+    // the menu (menu.cpp): ImGui's font atlas and its shaders; without them there is none
+    Image ui_font_;
+    const DkShader* ui_shaders_[2] = {};
+    bool ui_ = false;
+    double fps_ = 0;
     bool smaa_failed_ = false;
     uint8_t ramp_[768] = {};
     bool ramp_dirty_ = false;
@@ -689,7 +799,8 @@ bool DekoBackend::Init(uint32_t width, uint32_t height) {
     Hazard(true);
     Submit(true);
     Precompile();
-    if (host::Smaa()) SmaaShaders();
+    SmaaShaders();
+    InitUi();
     LOGR("deko3d: ready (guest %ux%u)", guest_w_, guest_h_);
     return true;
 }
@@ -2110,6 +2221,13 @@ void DekoBackend::DrawFrame(Image* src, int image) {
     const DkShader* ps = Module(kBlitHlsl, "psmain", vkshader::Stage::Pixel, hp);
     if (!vs || !ps) return;
     float c[8] = {0, 0, 1, 1, gamma_ ? 1.0f : 0.0f, 0, 1, 1};
+    if (const float sharp = host::Sharpness(); sharp > 0 && rcas_[0] && rcas_[1]) {
+        vs = rcas_[0];
+        ps = rcas_[1];
+        c[0] = 1.0f / float(src->w);
+        c[1] = 1.0f / float(src->h);
+        c[5] = sharp;
+    }
     Upload cb = Constants(c, sizeof(c));
     // the upload may have ended the slot: the swapchain image bound again
     dkCmdBufBindRenderTarget(Cb(), &v, nullptr);
@@ -2142,6 +2260,123 @@ void DekoBackend::DrawFrame(Image* src, int image) {
     dkCmdBufDraw(cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
 }
 
+// the menu's font atlas (made by main.cpp's InitUi) and shaders
+void DekoBackend::InitUi() {
+    std::lock_guard lock(app::UiLock());
+    unsigned char* px = nullptr;
+    int w = 0, h = 0;
+    ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    if (!px || !PixelImage(ui_font_, std::vector<uint8_t>(px, px + size_t(w) * h * 4), uint32_t(w) * 4, uint32_t(w), uint32_t(h))) {
+        LOGE("deko3d: no font atlas: no menu");
+        return;
+    }
+    uint64_t hash;
+    ui_shaders_[0] = Module(kUiHlsl, "ui_vs", vkshader::Stage::Vertex, hash);
+    ui_shaders_[1] = Module(kUiHlsl, "ui_ps", vkshader::Stage::Pixel, hash);
+    ui_ = ui_shaders_[0] && ui_shaders_[1];
+    LOGR("deko3d: menu %s (font atlas %dx%d)", ui_ ? "ready" : "off, its shaders do not compile", w, h);
+}
+
+// ImGui's frame over the swapchain image DrawFrame left bound
+void DekoBackend::DrawUi(int image) {
+    if (!ui_ || !app::kGame.ui || !menu::Visible()) return;
+    std::lock_guard lock(app::UiLock());
+    ui::NewFrame(float(swap_w_), float(swap_h_));
+    ImGui::NewFrame();
+    app::kGame.ui(fps_);
+    ImGui::Render();
+    const ImDrawData* dd = ImGui::GetDrawData();
+    if (!dd || dd->TotalIdxCount <= 0 || dd->TotalVtxCount <= 0) return;
+    const uint32_t vbytes = uint32_t(dd->TotalVtxCount) * sizeof(ImDrawVert);
+    const uint32_t ibytes = uint32_t(dd->TotalIdxCount) * sizeof(ImDrawIdx);
+    // one reservation for the three: a full ring ends the slot, and what was reserved before would be lost
+    const uint32_t vat = (kUboRange + 255) & ~255u, iat = (vat + vbytes + 255) & ~255u;
+    Upload u = Reserve(iat + ibytes, DK_UNIFORM_BUF_ALIGNMENT);
+    if (!u) return;
+    const float scale[4] = {2.0f / float(swap_w_), 2.0f / float(swap_h_), 0, 0};
+    std::memcpy(u.cpu, scale, sizeof(scale));
+    uint32_t vo = vat, io = iat;
+    for (const ImDrawList* l : dd->CmdLists) {
+        std::memcpy(u.cpu + vo, l->VtxBuffer.Data, size_t(l->VtxBuffer.Size) * sizeof(ImDrawVert));
+        std::memcpy(u.cpu + io, l->IdxBuffer.Data, size_t(l->IdxBuffer.Size) * sizeof(ImDrawIdx));
+        vo += uint32_t(l->VtxBuffer.Size) * sizeof(ImDrawVert);
+        io += uint32_t(l->IdxBuffer.Size) * sizeof(ImDrawIdx);
+    }
+    Sample(ui_font_);
+    Barrier();
+    DkCmdBuf cmd = Cb();
+    DkImageView v;
+    dkImageViewDefaults(&v, &swapchain_.Image(image));
+    dkCmdBufBindRenderTarget(cmd, &v, nullptr);
+    rendering_ = false;
+    dkCmdBufBindShaders(cmd, DkStageFlag_GraphicsMask, ui_shaders_, 2);
+    dkCmdBufBindUniformBuffer(cmd, DkStage_Vertex, 1, u.gpu, kUboRange);
+    const DkResHandle tex = dkMakeTextureHandle(ui_font_.desc, linear_);
+    dkCmdBufBindTextures(cmd, DkStage_Fragment, 0, &tex, 1);
+    DkRasterizerState rs;
+    dkRasterizerStateDefaults(&rs);
+    rs.cullMode = DkFace_None;
+    dkCmdBufBindRasterizerState(cmd, &rs);
+    DkDepthStencilState ds;
+    dkDepthStencilStateDefaults(&ds);
+    ds.depthTestEnable = ds.depthWriteEnable = false;
+    dkCmdBufBindDepthStencilState(cmd, &ds);
+    DkColorState cs;
+    dkColorStateDefaults(&cs);
+    cs.blendEnableMask = 1;
+    dkCmdBufBindColorState(cmd, &cs);
+    DkBlendState bs;
+    dkBlendStateDefaults(&bs);
+    bs.colorBlendOp = bs.alphaBlendOp = DkBlendOp_Add;
+    bs.srcColorBlendFactor = DkBlendFactor_SrcAlpha;
+    bs.dstColorBlendFactor = DkBlendFactor_InvSrcAlpha;
+    bs.srcAlphaBlendFactor = DkBlendFactor_Zero;  // the screen's image stays opaque
+    bs.dstAlphaBlendFactor = DkBlendFactor_One;
+    dkCmdBufBindBlendState(cmd, 0, &bs);
+    DkColorWriteState cw;
+    dkColorWriteStateDefaults(&cw);
+    dkCmdBufBindColorWriteState(cmd, &cw);
+    DkVtxAttribState at[3];
+    std::memset(at, 0, sizeof(at));
+    at[0].offset = offsetof(ImDrawVert, pos);
+    VertexFormat(DXGI_FORMAT_R32G32_FLOAT, at[0]);
+    at[1].offset = offsetof(ImDrawVert, uv);
+    VertexFormat(DXGI_FORMAT_R32G32_FLOAT, at[1]);
+    at[2].offset = offsetof(ImDrawVert, col);
+    VertexFormat(DXGI_FORMAT_R8G8B8A8_UNORM, at[2]);
+    dkCmdBufBindVtxAttribState(cmd, at, 3);
+    const DkVtxBufferState vb = {sizeof(ImDrawVert), 0};
+    dkCmdBufBindVtxBufferState(cmd, &vb, 1);
+    dkCmdBufBindVtxBuffer(cmd, 0, u.gpu + vat, vbytes);
+    dkCmdBufBindIdxBuffer(cmd, sizeof(ImDrawIdx) == 2 ? DkIdxFormat_Uint16 : DkIdxFormat_Uint32, u.gpu + iat);
+    SetViewport(0, 0, float(swap_w_), float(swap_h_));
+    uint32_t base = 0, first = 0;
+    for (const ImDrawList* l : dd->CmdLists) {
+        for (const ImDrawCmd& c : l->CmdBuffer) {
+            if (c.UserCallback || !c.ElemCount || c.ClipRect.z <= c.ClipRect.x || c.ClipRect.w <= c.ClipRect.y) continue;
+            SetScissor(int32_t(c.ClipRect.x), int32_t(c.ClipRect.y), std::min(int32_t(c.ClipRect.z), int32_t(swap_w_)),
+                       std::min(int32_t(c.ClipRect.w), int32_t(swap_h_)));
+            dkCmdBufDrawIndexed(cmd, DkPrimitive_Triangles, c.ElemCount, 1, first + c.IdxOffset,
+                                int32_t(base + c.VtxOffset), 0);
+        }
+        base += uint32_t(l->VtxBuffer.Size);
+        first += uint32_t(l->IdxBuffer.Size);
+    }
+}
+
+// FXAA over src into smaa_out_, the pass SMAA would end in; null when it cannot run
+Image* DekoBackend::Fxaa(Image& src) {
+    if (!smaa_shaders_[6] || !smaa_shaders_[7]) return nullptr;
+    if (!smaa_out_ || smaa_out_.w != src.w || smaa_out_.h != src.h) {
+        Retire(smaa_out_);
+        if (!CreateImage(smaa_out_, kBgra, src.w, src.h, 1, 1, 1, true)) return nullptr;
+        LOGR("deko3d: FXAA at %ux%u", src.w, src.h);
+    }
+    const float rt[4] = {1.0f / float(src.w), 1.0f / float(src.h), float(src.w), float(src.h)};
+    Image* const in[] = {&src};
+    return SmaaPass(3, smaa_out_, in, 1, rt) ? &smaa_out_ : nullptr;
+}
+
 // SMAA over src (the front target at its scaled size) into smaa_out_; null when it cannot run, and the frame is shown
 // as it is. Any shader that does not compile turns it off for the session.
 Image* DekoBackend::Smaa(Image& src) {
@@ -2164,7 +2399,9 @@ Image* DekoBackend::Smaa(Image& src) {
             return nullptr;
         }
     }
-    if (!smaa_out_ || smaa_out_.w != src.w || smaa_out_.h != src.h) {
+    // the edges too: FXAA makes only the last of the three
+    if (!smaa_out_ || !smaa_edges_ || smaa_edges_.w != src.w || smaa_edges_.h != src.h || smaa_out_.w != src.w ||
+        smaa_out_.h != src.h) {
         for (Image* im : {&smaa_edges_, &smaa_blend_, &smaa_out_}) {
             Retire(*im);
             if (!CreateImage(*im, kBgra, src.w, src.h, 1, 1, 1, true)) {
@@ -2185,12 +2422,20 @@ Image* DekoBackend::Smaa(Image& src) {
     return &smaa_out_;
 }
 
-// SMAA's six shaders, from Init: the first start compiles them (uam takes seconds on the console, and a frame that long
+// SMAA's six shaders, FXAA's and RCAS's, from Init whatever the settings say (the menu changes them in the middle of a
+// game): the first start compiles them (uam takes seconds on the console, and a frame that long
 // let a game thread run ahead into an object not made yet), later starts load them from the shader cache
 void DekoBackend::SmaaShaders() {
     static const char* const kEntries[6] = {"edge_vs", "edge_ps", "weight_vs", "weight_ps", "blend_vs", "blend_ps"};
     const std::string src = kSmaaHlsl;
     uint64_t t0 = TickNs();
+    uint64_t hash;
+    const DkShader* post = Module(kPostHlsl, "post_vs", vkshader::Stage::Vertex, hash);
+    smaa_shaders_[6] = rcas_[0] = post;
+    smaa_shaders_[7] = Module(kPostHlsl, "fxaa_ps", vkshader::Stage::Pixel, hash);
+    rcas_[1] = Module(kPostHlsl, "rcas_ps", vkshader::Stage::Pixel, hash);
+    if (!post || !smaa_shaders_[7]) LOGE("deko3d: FXAA does not compile: FXAA off");
+    if (!post || !rcas_[1]) LOGE("deko3d: RCAS does not compile: no sharpness");
     for (int i = 0; i < 6; i++) {
         uint64_t h;
         smaa_shaders_[i] = Module(src, kEntries[i], i % 2 ? vkshader::Stage::Pixel : vkshader::Stage::Vertex, h);
@@ -2200,10 +2445,11 @@ void DekoBackend::SmaaShaders() {
             return;
         }
     }
-    LOGR("deko3d: SMAA shaders ready in %.2f s", (TickNs() - t0) / 1e9);
+    LOGR("deko3d: SMAA, FXAA and RCAS shaders ready in %.2f s", (TickNs() - t0) / 1e9);
 }
 
-// one SMAA pass, a full screen triangle into dst: 0 edges, 1 blending weights (both cleared first), 2 the blend
+// one SMAA pass, a full screen triangle into dst: 0 edges, 1 blending weights (both cleared first), 2 the blend; and
+// 3, FXAA
 bool DekoBackend::SmaaPass(int pass, Image& dst, Image* const* tex, uint32_t n, const float rt[4]) {
     const DkShader* vs = smaa_shaders_[pass * 2];
     const DkShader* ps = smaa_shaders_[pass * 2 + 1];
@@ -2348,8 +2594,8 @@ void DekoBackend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     Image* shown = t ? &t->img : nullptr;
-    if (t && host::Smaa())
-        if (Image* aa = Smaa(t->img)) shown = aa;
+    if (const int mode = t ? host::Antialiasing() : 0)
+        if (Image* aa = mode == 2 ? Smaa(t->img) : Fxaa(t->img)) shown = aa;
     if (t && gpu::g_screenshot.exchange(false)) SaveShot(*t, shown);
     if (ramp_dirty_) UploadGammaRamp();
     EnsureSwapchain();
@@ -2364,6 +2610,7 @@ void DekoBackend::Present(const Surface& front) {
     last_acquire_ns_ = TickNs() - ta;
     phase_ns_[kPhAcquire] += last_acquire_ns_;
     DrawFrame(shown, image);
+    DrawUi(image);
     uint64_t tp = TickNs();
     core_.EndWork();
     swapchain_.Present(image);
@@ -2390,6 +2637,7 @@ void DekoBackend::LogPerf() {
     if (overlay_el >= 1.0) {
         double fps1 = double(presents_ - overlay_frames) / overlay_el;
         overlay_avg[overlay_at++ % 10] = fps1;
+        fps_ = fps1;
         int n10 = std::min(overlay_at, 10);
         double sum = 0;
         for (int i = 0; i < n10; i++) sum += overlay_avg[i];

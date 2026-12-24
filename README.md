@@ -70,13 +70,26 @@ first time it is seen (about a quarter of a second, a short stutter) and kept th
 white/black, the shoulder buttons are the triggers, + or − is Start and the stick click is Back. Pressing **+ and −
 together** on the first pad opens the system's controller screen, to split a pair (SL+SR on each) or join it again.
 
+## The menu
+
+**L3 + R3** (press both sticks) opens it over the game, which keeps running: pause a fight first. Picture and game
+settings apply at once, those marked `*` at the next start, and only what changed is written to the settings file. A
+lone Joy-Con has one stick, so it cannot open it.
+
+**Updates**: at start the game asks GitHub for the latest release (`update_check = false` turns that off) and says so
+on screen when there is a newer one. The menu's Update tab downloads it; the NRO is replaced only after its SHA-256
+matches the one GitHub publishes, and the new version runs from the next start. Saves and settings stay as they are.
+
 ## Settings
 
 `brextreme-settings.toml` beside the NRO, commented. The ones a player may want:
 
 - `language`: `"auto"` (the Switch's) or `"en"`, `"es"`...
+- `wide_view`: `true` (default) shows the fights in 16:9, with more of the stage to the sides; `false` stretches the
+  4:3 picture to the screen.
 - `anisotropic_filtering`: 2 by default; 4 or 8 sharpen the ground further.
-- `smaa`: SMAA anti-aliasing, off by default (about 5 ms of GPU a frame).
+- `antialiasing` (`"off"`, `"fxaa"`, `"smaa"`) and `sharpness` (0 to 100): off by default and best left so. They cost
+  GPU time for a small gain, and docked they may lower the frame rate.
 - `buttons_by_name`: see Controls.
 - `cpu_mhz`, `gpu_mhz`, `mem_mhz`: 0 = the console's clocks. Not needed. A system overclock tool may set its own
   clocks over these; the log writes the clocks in use whenever they change.
@@ -109,7 +122,8 @@ switch/build.sh                         # in MSYS2: build-switch/brextreme.nro
 - **ChanseyIsTheBest**: the deko3d guide of sa2-nx, uam as a library, the Ryujinx fork used for testing
 - **fincs**: deko3d and uam; **danfromtico**, **NaGaa95**: mesa-switch and its 26.2.4 build
 - **R-drg**: defjam-sw, whose profiler the Switch profiler is adapted from
-- **Jorge Jimenez et al.**: SMAA
+- **Jorge Jimenez et al.**: SMAA; **AMD**: RCAS (FidelityFX Super Resolution); **Timothy Lottes**: FXAA's method
+- **StevensND**: NFSMW-NX, whose updater this one follows; **ChanseyIsTheBest**: ReNut's in-game menu, the idea of ours
 - Banner, installer art and NRO icon: cut from the game's cover
 
 Every license is in `LICENSES.txt`.

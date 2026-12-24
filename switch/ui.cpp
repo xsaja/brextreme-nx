@@ -2,6 +2,7 @@
 // navigation (no touch, keyboard or mouse here)
 #include <switch.h>
 
+#include <algorithm>
 #include <chrono>
 
 #include <imgui.h>
@@ -17,7 +18,8 @@ void NewFrame(float width, float height) {
     auto now = clock::now();
     float dt = std::chrono::duration<float>(now - last).count();
     last = now;
-    io.DeltaTime = dt > 0 ? dt : 1.0f / 60;
+    // the menu's first frame comes long after the last one: that time is not a key held down
+    io.DeltaTime = dt > 0 ? std::min(dt, 0.1f) : 1.0f / 60;
     io.DisplaySize = ImVec2(width, height);
     io.DisplayFramebufferScale = ImVec2(1, 1);
 

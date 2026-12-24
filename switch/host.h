@@ -24,8 +24,12 @@ bool UseDeko3d();
 bool DekoCachedUpload();
 // deko3d: frames between whole checks of an unlocked texture for CPU writes (1 = every frame)
 uint32_t TextureCheckFrames();
-// deko3d: SMAA 1x over the game's frame before it is scaled to the screen
-bool Smaa();
+// deko3d: anti-aliasing over the game's frame before it is scaled to the screen: 0 none, 1 FXAA, 2 SMAA 1x
+int Antialiasing();
+// deko3d: AMD's RCAS sharpening as the frame is scaled to the screen, 0 (off) to 1
+float Sharpness();
+// the vibration setting
+bool Vibration();
 // cpu_mhz, gpu_mhz, mem_mhz from the settings (clocks.cpp): name is "cpu", "gpu" or "mem", 0 the system's clock
 void SetClockWanted(const char* name, uint32_t mhz);
 uint32_t ClockWanted(const char* name);
@@ -51,7 +55,7 @@ bool OverlaysDocked(bool real);                            // the mode to obey
 
 // controllers through libnx's HID (input.cpp)
 namespace input {
-// the first controller's buttons as libnx reports them (HidNpadButton_*), for ImGui's navigation (ui.cpp)
+// the menu's controller (menu::Port): its buttons as libnx reports them (HidNpadButton_*), for ImGui's navigation (ui.cpp)
 uint64_t NavButtons();
 void NavStick(float& x, float& y);
 }  // namespace input

@@ -30,6 +30,8 @@
 #include "host.h"
 #include "image_symbols.h"
 #include "kernel/kernel.h"
+#include "menu.h"
+#include "update.h"
 
 namespace {
 
@@ -76,8 +78,15 @@ bool g_core_layout = false;
 // frame_pacing: "vsync" (default) lets the screen pace the game when vsync is on and the cap is the refresh rate;
 // "timer" also sleeps the title thread to its own 60 Hz grid, as before
 std::string g_frame_pacing = "vsync";
-// smaa: deko3d's anti-aliasing pass over each frame (off by default: about 4.7 ms of GPU at 960x720)
-bool g_smaa = false;
+// antialiasing: deko3d's pass over each frame, "off" (default), "fxaa" or "smaa" (about 4.7 ms of GPU at 960x720)
+std::atomic<int> g_antialiasing{0};
+constexpr const char* kAntialiasing[] = {"off", "fxaa", "smaa"};
+// sharpness: deko3d's RCAS, in %
+std::atomic<uint32_t> g_sharpness{0};
+std::atomic<bool> g_vibration{true};
+// update_check: asks GitHub once a start for a new version; update_test (only read) offers the published one always
+bool g_update_check = true, g_update_test = false;
+std::atomic<bool> g_quit{false};  // the menu's "close the game"
 }  // namespace
 
 namespace host {
@@ -85,7 +94,9 @@ bool ButtonsByName() { return g_buttons_by_name; }
 bool UseDeko3d() { return g_renderer == "deko3d"; }
 bool DekoCachedUpload() { return g_dk_cached_upload; }
 uint32_t TextureCheckFrames() { return g_texture_check_frames; }
-bool Smaa() { return g_smaa; }
+int Antialiasing() { return g_antialiasing.load(std::memory_order_relaxed); }
+float Sharpness() { return g_sharpness.load(std::memory_order_relaxed) / 100.0f; }
+bool Vibration() { return g_vibration.load(std::memory_order_relaxed); }
 bool CoreLayout() { return g_core_layout; }
 }  // namespace host
 
@@ -106,7 +117,11 @@ toml::table Table() {
                   {"anisotropic_filtering", int64_t(s.aniso)},
                   {"buttons_by_name", g_buttons_by_name},
                   {"renderer", g_renderer},
-                  {"smaa", g_smaa},
+                  {"antialiasing", kAntialiasing[g_antialiasing]},
+                  {"sharpness", int64_t(g_sharpness.load())},
+                  {"vibration", g_vibration.load()},
+                  {"show_fps", menu::g_show_fps},
+                  {"update_check", g_update_check},
                   {"frame_pacing", g_frame_pacing},
                   {"deko3d_cached_upload", g_dk_cached_upload},
                   {"texture_check_frames", int64_t(g_texture_check_frames)},
@@ -143,6 +158,7 @@ Settings DefaultSettings() {
     // less of the title thread on stage 4's jet side (console test 19, looked right)
     gpu::g_draw_copy = false;
     gpu::g_track_state = true;  // the render thread compares only the render states and constants written
+    gpu::g_wide_view = true;  // the fights in 16:9; false stretches the 4:3 picture
     gpu::g_reuse_constants = true;  // a draw with the previous draw's constants reuses their upload
     return s;
 }
@@ -170,7 +186,14 @@ void Load() {
     g_renderer = t["renderer"].value_or(g_renderer);
     if (g_renderer != "vulkan") g_renderer = "deko3d";
     g_dk_cached_upload = t["deko3d_cached_upload"].value_or(g_dk_cached_upload);
-    g_smaa = t["smaa"].value_or(g_smaa);
+    // files from before 0.2.0 have smaa = true or false instead
+    const std::string aa = t["antialiasing"].value_or(std::string(t["smaa"].value_or(false) ? "smaa" : "off"));
+    g_antialiasing = aa == "smaa" ? 2 : aa == "fxaa" ? 1 : 0;
+    g_sharpness = std::min<uint32_t>(t["sharpness"].value_or(g_sharpness.load()), 100);
+    g_vibration = t["vibration"].value_or(g_vibration.load());
+    menu::g_show_fps = t["show_fps"].value_or(menu::g_show_fps);
+    g_update_check = t["update_check"].value_or(g_update_check);
+    g_update_test = t["update_test"].value_or(g_update_test);
     g_frame_pacing = t["frame_pacing"].value_or(g_frame_pacing);
     if (g_frame_pacing != "timer") g_frame_pacing = "vsync";
     gpu::g_track_state = t["state_tracking"].value_or(gpu::g_track_state);
@@ -308,6 +331,100 @@ void InitUi() {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.BackendPlatformName = "switch_libnx";
+    // the console's own font, at the sizes the menu writes in at 720p and 1080p; ImGui's if it cannot be had
+    PlFontData font = {};
+    if (R_SUCCEEDED(plInitialize(PlServiceType_User)) &&
+        R_SUCCEEDED(plGetSharedFontByType(&font, PlSharedFontType_Standard)) && font.address && font.size) {
+        ImFontConfig cfg;
+        cfg.FontDataOwnedByAtlas = false;  // the system's shared memory: pl stays open
+        for (float px : {19.0f, 22.0f, 28.0f, 33.0f, 42.0f})
+            io.Fonts->AddFontFromMemoryTTF(font.address, int(font.size), px, &cfg);
+    } else {
+        LOGR("app: no shared font for the menu, ImGui's instead");
+        io.Fonts->AddFontDefault();
+    }
+}
+
+// a setting's literal in the file, for the menu
+std::string Flag(bool on) { return on ? "true" : "false"; }
+std::string Quoted(const std::string& s) { return '"' + s + '"'; }
+
+void InitMenu() {
+    using menu::Choice;
+    const std::vector<Choice> yes_no = {{"false", {"No", "No"}}, {"true", {"Sí", "Yes"}}};
+    menu::Host h;
+    h.file = (app::ExeDir() / app::kGame.settings).string();
+    h.spanish = app::SystemLanguage() == "es";
+    h.close_game = [] { g_quit = true; };
+    app::Settings& s = app::Get();
+    std::vector<Choice> percent, sharp;
+    static const char* const kPercent[] = {"0 %", "10 %", "20 %", "30 %", "40 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %"};
+    for (int p = 5; p <= 10; p++) percent.push_back({std::to_string(p * 10), {kPercent[p], kPercent[p]}});
+    for (int p = 0; p <= 10; p++)
+        sharp.push_back({std::to_string(p * 10), {p ? kPercent[p] : "No", p ? kPercent[p] : "Off"}});
+    auto flag = [&](int tab, const char* key, menu::Text name, menu::Text help, auto* v) {
+        h.settings.push_back({tab, key, name, help, false, yes_no, [v] { return Flag(*v); },
+                              [v](const std::string& t) { *v = t == "true"; }});
+    };
+    flag(0, "wide_view", {"Vista 16:9", "16:9 view"},
+         {"Los combates muestran más escenario a los lados, sin estirar la imagen. Si no, la imagen 4:3 se estira a toda la pantalla.",
+          "Fights show more of the stage to the sides, with no stretching. Off, the 4:3 picture is stretched to the screen."},
+         &gpu::g_wide_view);
+    h.settings.push_back({0, "antialiasing", {"Suavizado de bordes", "Anti-aliasing"},
+        {"Opcional: gasta GPU, la mejora es pequeña y en la base puede bajar los FPS. Mejor apagado.",
+         "Optional: it costs GPU time for a small gain, and docked it may lower the frame rate. Best left off."},
+        false, {{Quoted("off"), {"No", "Off"}}, {Quoted("fxaa"), {"FXAA", "FXAA"}}, {Quoted("smaa"), {"SMAA", "SMAA"}}},
+        [] { return Quoted(kAntialiasing[g_antialiasing]); },
+        [](const std::string& t) { g_antialiasing = t == Quoted("smaa") ? 2 : t == Quoted("fxaa") ? 1 : 0; }});
+    h.settings.push_back({0, "sharpness", {"Nitidez", "Sharpness"},
+        {"Opcional (AMD RCAS): gasta GPU, la mejora es pequeña y en la base puede bajar los FPS.",
+         "Optional (AMD RCAS): it costs GPU time for a small gain, and docked it may lower the frame rate."},
+        false, sharp, [] { return std::to_string(g_sharpness.load()); },
+        [](const std::string& t) { g_sharpness = uint32_t(std::atoi(t.c_str())); }});
+    h.settings.push_back({0, "render_percent", {"Resolución", "Resolution"},
+        {"Respecto a la de la pantalla: 720p en portátil y 1080p en la base. Bájala si el juego va lento.",
+         "Relative to the screen's: 720p handheld, 1080p docked. Lower it if the game is slow."},
+        false, percent, [&s] { return std::to_string(s.render_percent); },
+        [&s](const std::string& t) { s.render_percent = uint32_t(std::atoi(t.c_str())); }});
+    h.settings.push_back({0, "anisotropic_filtering", {"Filtro anisótropo", "Anisotropic filtering"},
+        {"Mantiene nítido el suelo a lo lejos.", "Keeps the ground sharp further away."},
+        false, {{"0", {"No", "Off"}}, {"2", {"2x", "2x"}}, {"4", {"4x", "4x"}}, {"8", {"8x", "8x"}}, {"16", {"16x", "16x"}}},
+        [&s] { return std::to_string(s.aniso); }, [&s](const std::string& t) { s.aniso = uint32_t(std::atoi(t.c_str())); }});
+    flag(0, "vsync", {"Sincronización vertical", "Vertical sync"},
+         {"Evita que la imagen se corte.", "Keeps the picture from tearing."}, &s.vsync);
+    flag(0, "show_fps", {"Mostrar FPS", "Show FPS"},
+         {"Los fotogramas por segundo, en una esquina.", "The frame rate, in a corner."}, &menu::g_show_fps);
+
+    h.settings.push_back({1, "buttons_by_name", {"Botones A B X Y", "A B X Y buttons"},
+        {"Por posición: como en un mando de Xbox, el botón de abajo es A. Por letra: cada botón es el de su nombre.",
+         "By position: as on an Xbox pad, the bottom button is A. By letter: each button is the one of its name."},
+        false, {{"false", {"Por posición", "By position"}}, {"true", {"Por letra", "By letter"}}},
+        [] { return Flag(g_buttons_by_name); }, [](const std::string& t) { g_buttons_by_name = t == "true"; }});
+    flag(1, "vibration", {"Vibración", "Vibration"},
+         {"La vibración de los mandos.", "The controllers' rumble."}, &g_vibration);
+    h.settings.push_back({1, "language", {"Idioma de la consola", "Console language"},
+        {"El que lee el juego al arrancar, como el del menú de la Xbox. El juego puede no tener textos en todos.",
+         "What the game reads at start, as the Xbox dashboard's. The game may not have texts in all of them."},
+        true, {{Quoted("auto"), {"Automático", "Automatic"}}, {Quoted("en"), {"English", "English"}}, {Quoted("es"), {"Español", "Español"}},
+               {Quoted("fr"), {"Français", "Français"}}, {Quoted("de"), {"Deutsch", "Deutsch"}}, {Quoted("it"), {"Italiano", "Italiano"}},
+               {Quoted("pt"), {"Português", "Português"}}, {Quoted("ja"), {"Japonés", "Japanese"}}},
+        {}, {}});
+    h.settings.push_back({1, "renderer", {"Motor gráfico", "Renderer"},
+        {"deko3d es el más rápido. Prueba Vulkan solo si algo se ve mal: no tiene suavizado ni nitidez.",
+         "deko3d is the fastest. Try Vulkan only if something looks wrong: it has no anti-aliasing or sharpness."},
+        true, {{Quoted("deko3d"), {"deko3d", "deko3d"}}, {Quoted("vulkan"), {"Vulkan", "Vulkan"}}}, {}, {}});
+    flag(1, "update_check", {"Avisar de versiones", "Update notices"},
+         {"Al abrir el juego pregunta a GitHub si hay una versión nueva. Nunca descarga nada por su cuenta.",
+          "Asks GitHub for a new version when the game starts. It never downloads anything by itself."}, &g_update_check);
+    // the two read at the next start only: what the menu shows is what the file will say
+    static std::string language = Quoted(s.language), renderer = Quoted(g_renderer);
+    for (menu::Setting& m : h.settings) {
+        std::string* v = !std::strcmp(m.key, "language") ? &language : !std::strcmp(m.key, "renderer") ? &renderer : nullptr;
+        if (!v) continue;
+        m.get = [v] { return *v; };
+        m.set = [v](const std::string& t) { *v = t; };
+    }
+    menu::Init(std::move(h));
 }
 
 }  // namespace
@@ -376,7 +493,7 @@ void Fatal(const char* text) {
 
 }  // namespace
 
-int main(int, char**) {
+int main(int argc, char** argv) {
     // an uncaught C++ exception or std::abort ends the process without a CPU exception: say so in the log first
     std::set_terminate([] {
         try {
@@ -434,6 +551,7 @@ int main(int, char**) {
 
     LOGI("app: ImGui");
     InitUi();
+    InitMenu();
     LOGI("app: controllers");
     input::Init();
     LOGI("app: game window hook");
@@ -445,12 +563,17 @@ int main(int, char**) {
         return 1;
     }
 
+    // where this program is, for the updater: hbmenu and sphaira pass its path
+    std::string nro = argc > 0 && argv && argv[0] ? argv[0] : "";
+    if (nro.size() < 4 || nro.compare(nro.size() - 4, 4, ".nro")) nro = std::string(kDir) + "/brextreme.nro";
+    update::Start(nro, g_update_check, g_update_test);
+
     // the applet's messages (HOME, docking, exit) on this thread; the game runs on its own
     auto alive = std::chrono::steady_clock::now();
     auto mem_t = alive;
     AppletFocusState focus = appletGetFocusState();
     u64 mem_peak = 0;
-    while (appletMainLoop()) {
+    while (appletMainLoop() && !g_quit) {
         // a line every 5 seconds: a log that stops with these still coming is a hang, not an exit
         if (std::chrono::steady_clock::now() - alive > std::chrono::seconds(5)) {
             alive = std::chrono::steady_clock::now();

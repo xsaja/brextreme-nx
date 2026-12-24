@@ -5,7 +5,7 @@
 - **The game**: the files of a USA disc of Bloody Roar Extreme in `game/assets/` (a junction to an extracted disc is
   enough). The recompiler reads `game/assets/default.xbe`; the PC builds run the game from that folder.
 - **PC**: Windows, Visual Studio 2026 (its Clang), CMake, Python 3.
-- **Switch**: devkitPro in MSYS2 (`switch-dev`, deko3d, uam, the portlibs zstd, expat and zlib), and the Mesa 26.2.4
+- **Switch**: devkitPro in MSYS2 (`switch-dev`, deko3d, uam, the portlibs zstd, expat, zlib and curl), and the Mesa 26.2.4
   Horizon build (NVK) in `nvk_sdk/` for the Vulkan renderer.
 
 ## PC
