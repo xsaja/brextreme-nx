@@ -2536,6 +2536,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (!dc_same) {
         std::memset(&c, 0, cbytes);
         FillSurfaceConstants(s, size, c);
+        c.ext[0] = gpu::WideView(size.w, size.h, scale_x_, scale_);
         // STREET: a point list is flagged in surf.w with the target's scale (d3d12.cpp PointScale)
         if (a.topology == Topology::Points) {
             const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;

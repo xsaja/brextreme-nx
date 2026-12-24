@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "core/diag.h"
+#include "core/diag.h"
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "gpu/vertex.h"
@@ -230,6 +231,7 @@ public:
         // it (BlockOnResource); the copy was ~1.9 ms a frame of the title thread at ~2500 draws. BREXTREME_DRAW_COPY=0/1
         static const bool env_copy = [] {
             if (const char* v = std::getenv("BREXTREME_DRAW_COPY")) g_draw_copy = std::strcmp(v, "0") != 0;
+            if (const char* v = std::getenv("BREXTREME_WIDE_VIEW")) g_wide_view = std::strcmp(v, "0") != 0;
             return true;
         }();
         (void)env_copy;
@@ -810,6 +812,7 @@ private:
     uint64_t perf_draws_ = 0, perf_capture_ns_ = 0, perf_copied_ = 0, perf_copied_bytes_ = 0;
     void FlushPerf() {
         g_perf_draws.fetch_add(perf_draws_, std::memory_order_relaxed);
+        diag::g_frame_draws.store(perf_draws_, std::memory_order_relaxed);
         g_perf_capture_ns.fetch_add(perf_capture_ns_, std::memory_order_relaxed);
         g_perf_copied.fetch_add(perf_copied_, std::memory_order_relaxed);
         g_perf_copied_bytes.fetch_add(perf_copied_bytes_, std::memory_order_relaxed);

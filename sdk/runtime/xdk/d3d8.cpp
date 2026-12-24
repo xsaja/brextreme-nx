@@ -1,5 +1,6 @@
 // Direct3D 8 (XDK 5849) entry points the title calls, implemented on the host renderer.
 // Resource creation, locking and the XG helpers stay recompiled: they only manage memory.
+#include <cstdio>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -8,6 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "core/diag.h"
 #include "app/app.h"
 #include "core/diag.h"
 #include "gpu/backend.h"
@@ -724,10 +726,28 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         auto now = std::chrono::steady_clock::now();
         double ms = std::chrono::duration<double, std::milli>(now - last).count();
         last = now;
+        // BREXTREME: what happened in the frame, so a hitch says its cause: a load, shaders made, a movie
+        const uint32_t files = diag::g_files_opened.exchange(0, std::memory_order_relaxed);
+        const uint32_t shaders = diag::g_shaders_made.exchange(0, std::memory_order_relaxed);
         if (ms > limit && g_presents > 2 && reported < 400) {
             reported++;
-            LOGR("pacing: title thread frame of %.0f ms (swap %u)", ms, g_presents.load());
+            char why[96] = "";
+            int n = 0;
+            if (files) n += std::snprintf(why + n, sizeof(why) - n, ", %u files opened", files);
+            if (shaders) n += std::snprintf(why + n, sizeof(why) - n, ", %u shaders made", shaders);
+            if (OverlayCovers()) std::snprintf(why + n, sizeof(why) - n, ", movie");
+            LOGR("pacing: title thread frame of %.0f ms (swap %u)%s", ms, g_presents.load(), why);
         }
+        // BREXTREME: a frame with far fewer draws than the ones before it in a busy scene (a fight): the black flashes
+        // and squares seen for an instant leave such a frame, and the L3 + R3 mark is too slow to point at it
+        static double usual = 0;
+        static unsigned odd = 0;
+        const double draws = double(diag::g_frame_draws.load(std::memory_order_relaxed));
+        if (usual > 800 && draws < usual * 0.3 && !files && odd < 200) {
+            odd++;
+            LOGR("frame: swap %u had %.0f draws (usual %.0f)", g_presents.load(), draws, usual);
+        }
+        usual = usual * 0.9 + draws * 0.1;
     }
     // diagnostic: BREXTREME_SHOT_SWAPS=N captures each of the first N frames and logs what made it
     static const int shot_swaps = [] {

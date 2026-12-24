@@ -75,6 +75,11 @@ mem_mhz = 0
 # show wrong shapes or flicker).
 draw_copy = false
 
+# Picture: true = 16:9 view: the fights show more to the sides instead of a stretched picture; the HUD and menus
+# keep their 4:3 shape in the middle and full screen fades cover it all (in testing: some stages may show their
+# edges). false (default) = the 4:3 picture stretched to the screen, as the game draws it.
+wide_view = false
+
 # Performance: true (default) = a draw with the same constants as the previous one reuses them instead of
 # uploading them again. false = always upload them.
 reuse_constants = true

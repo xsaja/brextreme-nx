@@ -78,6 +78,16 @@ inline std::atomic<uint32_t> g_render_spin_us{0};
 // thread reads the vertices from the title's memory, which a lock of the buffer waits for (render_thread.cpp). The
 // Switch reads draw_copy from its settings; elsewhere BREXTREME_DRAW_COPY=0/1.
 inline std::atomic<bool> g_draw_copy{true};
+// BREXTREME (16:9): draws on a target of the console's 4:3 size are pulled in across toward the middle by the shown
+// aspect's ratio (0.75 on 16:9), so the scene shows what the game drew past the sides (Hor+) and the HUD keeps its
+// shape in a 4:3 column; vertices exactly on a screen edge (fades, bars) stay there and fill the width. The Switch
+// reads wide_view from its settings; elsewhere BREXTREME_WIDE_VIEW=1.
+inline std::atomic<bool> g_wide_view{false};
+// DrawConstants::ext[0] for a draw on that target: the pull, or 0 when off (WideView)
+inline float WideView(uint32_t w, uint32_t h, float scale_x, float scale_y) {
+    if (!g_wide_view.load(std::memory_order_relaxed) || w * 3 != h * 4 || scale_x <= scale_y * 1.001f) return 0;
+    return scale_y / scale_x;
+}
 inline std::atomic<uint64_t> g_perf_copied{0}, g_perf_copied_bytes{0};
 
 // STREET (performance): a draw whose constants equal the previous draw's in the same upload ring reuses that upload

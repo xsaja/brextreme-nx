@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 
@@ -23,5 +25,10 @@ inline const std::filesystem::path& CaptureDir() {
     }();
     return dir;
 }
+
+// BREXTREME: counts for the log, so a hitch says what happened in it: taken and zeroed once a title frame (d3d8.cpp)
+inline std::atomic<uint32_t> g_files_opened{0};  // files the game opened (kernel/files.cpp)
+inline std::atomic<uint32_t> g_shaders_made{0};  // shaders compiled on the spot, not found in the shader cache
+inline std::atomic<uint64_t> g_frame_draws{0};   // draws of the title's last frame (render_thread.cpp)
 
 }  // namespace diag

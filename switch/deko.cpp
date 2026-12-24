@@ -31,6 +31,7 @@
 
 #include <dxgiformat.h>
 
+#include "core/diag.h"
 #include "app/app.h"
 #include "core/log.h"
 #include "dk_core.h"
@@ -1035,12 +1036,22 @@ const DkShader* DekoBackend::Module(const std::string& src, const char* entry, v
     hash = Hash(src.data(), src.size(), seed);
     if (auto it = shaders_.find(hash); it != shaders_.end()) return it->second.ok ? &it->second.shader : nullptr;
     std::vector<uint32_t> spirv;
+    const uint64_t t0 = TickNs();
+    const uint64_t made = compiles_;
     if (!vkshader::Compile(src, entry, stage, hash, spirv)) {
         shaders_[hash] = {};
         return nullptr;
     }
     const DkShader* sh = LoadDksh(hash, spirv, stage);
     if (!sh) shaders_[hash] = {};
+    // BREXTREME: one not in the shader cache, with its time: the log's stage line says where it was missing
+    if (compiles_ != made) {
+        diag::g_shaders_made.fetch_add(1, std::memory_order_relaxed);
+        static unsigned reported = 0;
+        if (reported++ < 300)
+            LOGR("shader: %016llx (%s) made in %.0f ms, not in the shader cache", (unsigned long long)hash,
+                 stage == vkshader::Stage::Vertex ? "vertex" : "pixel", (TickNs() - t0) / 1e6);
+    }
     return sh;
 }
 
@@ -1775,6 +1786,7 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     if (!dc_same) {
         std::memset(&c, 0, cbytes);
         FillSurfaceConstants(s, size, c);
+        c.ext[0] = gpu::WideView(size.w, size.h, scale_x_, scale_);
         if (a.topology == Topology::Points) {
             const Target* pt = draw_rt_ ? draw_rt_ : draw_ds_;
             // a point is square: the mean of the two scales (they differ on a 16:9 output)
@@ -2399,8 +2411,10 @@ void DekoBackend::LogPerf() {
     double gpu_ms = gpu_works_ ? double(gpu_ns_) / 1e6 / n : -1;
     double draws = double(gpu::g_perf_draws.exchange(0)) / n, waits = double(gpu::g_perf_waits.exchange(0)) / n;
     gpu_ns_ = gpu_works_ = 0;
-    LOGR("perf: %.1f fps, screen %ux%u, guest %ux%u, render scale %.3f x %.3f (deko3d)", n / secs, swap_w_, swap_h_,
-         guest_w_, guest_h_, scale_x_, scale_);
+    LOGR("perf: %.1f fps, screen %ux%u, guest %ux%u, render scale %.3f x %.3f (deko3d), wide_view %s, draw_copy %s",
+         n / secs, swap_w_, swap_h_, guest_w_, guest_h_, scale_x_, scale_,
+         gpu::g_wide_view.load(std::memory_order_relaxed) ? "on" : "off",
+         gpu::g_draw_copy.load(std::memory_order_relaxed) ? "on" : "off");
     LOGR("perf: pacing: %u of %.0f frames over 18 ms, %u over 25 ms, %u over 34 ms, longest %.1f ms", pace_late_[0], n,
          pace_late_[1], pace_late_[2], double(pace_max_ns_) / 1e6);
     pace_late_[0] = pace_late_[1] = pace_late_[2] = 0;

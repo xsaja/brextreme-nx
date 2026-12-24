@@ -3,7 +3,8 @@
 #include "gpu/backend.h"
 
 namespace brextreme {
-void ScriptPad(int port, input::Pad& pad);  // pad_script.cpp
+void Pad(int port, input::Pad& pad);  // diagnostics.cpp: pad_script.cpp's presses, then the L3 + R3 mark
+void Opened(const char* path);         // diagnostics.cpp: stage, fighter and movie lines in the log
 }
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
@@ -24,6 +25,7 @@ const app::GameInfo app::kGame = {
     .window = nullptr,                    // the game window is up
     .message = nullptr,                   // window messages first; true takes one
     .ui = nullptr,                        // ImGui drawing each frame
-    .pad = brextreme::ScriptPad,          // scripted test presses (pad_script.cpp), none unless asked for
+    .pad = brextreme::Pad,                // scripted test presses, none unless asked for; L3 + R3 marks the log
     .rumble = nullptr,                    // changes a rumble before it is set
+    .opened = brextreme::Opened,          // stage, fighter and movie lines in the log
 };

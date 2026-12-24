@@ -97,6 +97,7 @@ struct GameInfo {
     void (*ui)(double fps);        // each frame inside the ImGui frame, UiLock held
     void (*pad)(int port, input::Pad& pad);  // a polled pad before the game gets it
     void (*rumble)(int port, uint16_t& left, uint16_t& right);
+    void (*opened)(const char* path);  // BREXTREME: a file the game opened, its Xbox path (any thread)
 };
 extern const GameInfo kGame;
 

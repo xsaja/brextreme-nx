@@ -113,6 +113,7 @@ toml::table Table() {
                   {"state_tracking", gpu::g_track_state},
                   {"render_spin_us", int64_t(gpu::g_render_spin_us.load())},
                   {"draw_copy", gpu::g_draw_copy.load()},
+                  {"wide_view", gpu::g_wide_view.load()},
                   {"saltynx", g_saltynx},
                   {"profile", g_profile},
                   {"core_layout", g_core_layout},
@@ -176,6 +177,7 @@ void Load() {
     g_texture_check_frames = std::clamp<uint32_t>(t["texture_check_frames"].value_or(g_texture_check_frames), 1, 60);
     gpu::g_render_spin_us = std::min<uint32_t>(t["render_spin_us"].value_or(gpu::g_render_spin_us.load()), 2000);
     gpu::g_draw_copy = t["draw_copy"].value_or(gpu::g_draw_copy.load());
+    gpu::g_wide_view = t["wide_view"].value_or(gpu::g_wide_view.load());
     g_saltynx = t["saltynx"].value_or(g_saltynx);
     g_profile = t["profile"].value_or(g_profile);
     g_core_layout = t["core_layout"].value_or(g_core_layout);
@@ -445,11 +447,29 @@ int main(int, char**) {
 
     // the applet's messages (HOME, docking, exit) on this thread; the game runs on its own
     auto alive = std::chrono::steady_clock::now();
+    auto mem_t = alive;
+    AppletFocusState focus = appletGetFocusState();
+    u64 mem_peak = 0;
     while (appletMainLoop()) {
         // a line every 5 seconds: a log that stops with these still coming is a hang, not an exit
         if (std::chrono::steady_clock::now() - alive > std::chrono::seconds(5)) {
             alive = std::chrono::steady_clock::now();
             LOGI("app: alive");
+        }
+        // BREXTREME: the HOME menu and back, so a slow stretch in the log is not taken for the game's
+        if (AppletFocusState f = appletGetFocusState(); f != focus) {
+            focus = f;
+            LOGR("app: %s", f == AppletFocusState_InFocus ? "back in the game" : "out of focus (HOME menu or an overlay)");
+        }
+        // BREXTREME: the memory in use every 30 seconds, for leaks over a long session
+        if (std::chrono::steady_clock::now() - mem_t > std::chrono::seconds(30)) {
+            mem_t = std::chrono::steady_clock::now();
+            u64 total = 0, used = 0;
+            svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+            svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+            mem_peak = std::max(mem_peak, used);
+            LOGR("app: memory %llu of %llu MB used (most %llu MB)", (unsigned long long)(used >> 20),
+                 (unsigned long long)(total >> 20), (unsigned long long)(mem_peak >> 20));
         }
         AppletOperationMode m = appletGetOperationMode();
         if (m != g_op_mode) {

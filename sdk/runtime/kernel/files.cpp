@@ -15,6 +15,8 @@
 #include <unistd.h>
 #endif
 
+#include "app/app.h"
+#include "core/diag.h"
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
@@ -389,6 +391,8 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, 1);
     LOG_FIRST(400, "open %s", name.c_str());
+    diag::g_files_opened.fetch_add(1, std::memory_order_relaxed);
+    if (app::kGame.opened) app::kGame.opened(name.c_str());
     return kSuccess;
 }
 
@@ -520,6 +524,8 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, info);
     LOG_FIRST(400, "open %s", name.c_str());
+    diag::g_files_opened.fetch_add(1, std::memory_order_relaxed);
+    if (app::kGame.opened) app::kGame.opened(name.c_str());
     return kSuccess;
 }
 
@@ -554,6 +560,8 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     f->async = !(options & 0x30);
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, 1);
+    diag::g_files_opened.fetch_add(1, std::memory_order_relaxed);
+    if (app::kGame.opened) app::kGame.opened(name.c_str());
     return kSuccess;
 }
 

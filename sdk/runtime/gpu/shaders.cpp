@@ -221,6 +221,11 @@ const char* kVsEpilogue = R"(
     precise float4 p = oPos;
     p.w = magclamp(p.w);
     precise float4 q;
+    // BREXTREME (16:9, gpu::WideView): across toward the middle. 3D passes whole: a vertex of theirs that happens to
+    // fall on a screen edge must move with its triangle, or it makes a wedge. In 2D ones a vertex on a side edge or
+    // past it stays, so the full screen fades and flashes cover the sides too, not a 4:3 box with bars
+    if (ext.x != 0 && !(pass2d && (p.x < 0.6 || p.x > surf.x - 0.6)))
+        p.x = (p.x - surf.x * 0.5) * ext.x + surf.x * 0.5;
     // full screen passes drawn half a pixel up-left for the console's integer pixel centers stop half a pixel short
     // of the far edges on D3D12's, which upscaled leaves the last host columns and rows undrawn
     // surf.w set: a point, which stays put since pulled out it would leave the target
@@ -255,9 +260,10 @@ const char* kVsEpilogue = R"(
 )";
 
 // the epilogue, with the experiment's switch as a constant of the shader
-std::string VsEpilogue() {
+std::string VsEpilogue(const char* pass2d) {
     static const bool drop = std::getenv("BREXTREME_NEG_W_DROP") != nullptr;
-    return std::string(drop ? "\n    const bool negw_drop = true;" : "\n    const bool negw_drop = false;") + kVsEpilogue;
+    return std::string(drop ? "\n    const bool negw_drop = true;" : "\n    const bool negw_drop = false;") +
+           "\n    const bool pass2d = " + pass2d + ";" + kVsEpilogue;
 }
 
 const char* kVsPrologue = R"(
@@ -674,7 +680,9 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs, 
         }
         if (k.f(3, 0, 1)) break;  // last instruction
     }
-    s += VsEpilogue();
+    // BREXTREME: 2D or 3D by the projection the draw brings, since every program of the game serves both: its w row,
+    // D3D's c91 = c[187] here (D3D's registers start at -96), is 0 0 0 1 in 2D and 0 0 -1 0 in 3D
+    s += VsEpilogue("all(c[187].xyz == 0)");
     return s;
 }
 
@@ -787,11 +795,14 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
         s += "    }\n";
     }
     s += "    oFog = " + v(5, "float4(0,0,0,0)") + ";\n";
-    if (pretransformed) return s + VsEpilogue();
+    if (pretransformed) return s + VsEpilogue("true");
     s += R"(
     VOut o;
     // like the pretransformed ones, target sized passes end half a console pixel short of the far edges
     float2 sp = (float2(cp.x, -cp.y) / cp.w + 1) * 0.5 * surf.xy;
+    // BREXTREME: as kVsEpilogue, across toward the middle (gpu::WideView); 2D when w does not depend on the position
+    bool pass2d = wvp._14 == 0 && wvp._24 == 0 && wvp._34 == 0;
+    if (ext.x != 0 && !(pass2d && (sp.x < 0.6 || sp.x > surf.x - 0.6))) cp.x *= ext.x;
     if (surf.w == 0 && abs(sp.x - (surf.x - 0.5)) < 1e-3) cp.x = cp.w;
     if (surf.w == 0 && abs(sp.y - (surf.y - 0.5)) < 1e-3) cp.y = -cp.w;
     // and half a console pixel in from the near edges (as kVsEpilogue)
