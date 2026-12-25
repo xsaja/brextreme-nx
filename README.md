@@ -27,8 +27,9 @@ Tested on a Switch (Atmosphère, title mode), handheld and docked, at the consol
 
 - Boot, the Hudson logo and the intro movie, the menus, Arcade and Training, the arcade prologue movies, saving and loading
   (also from the Options menu)
-- Fights at **60 fps** with sound and music: handheld at 1280x720 the heaviest scene measured (stage 4, facing the jet,
-  with its smoke) holds 60.0; docked at 1920x1080 fights average 59.6
+- Fights at **about 60 fps** with sound and music, in 16:9: over an 18 minute handheld session each stage averaged 58 to
+  60 at 1280x720, and docked they run at 58 to 60 at 1920x1080 (stages 2 and 5 measured)
+- An in-game menu, and updates from it
 - Two players on one console: a pair of Joy-Cons split into two pads held sideways, or any two controllers
 - Stage loads of about a third of a second
 - Leaving from sphaira without errors

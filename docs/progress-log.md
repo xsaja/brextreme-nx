@@ -26,3 +26,5 @@ One row per milestone. "Console N" is the Nth test on a real Switch (handheld, s
 | 2026-11-03 | Console 24 | New PGO session: **60.0 with smoke too** |
 | 2026-11-03 | Console 25 | Stage loads 0.45–0.6 s → 0.31–0.35 s (file stats kept); save confirmed |
 | 2026-11-03 | Console 26–28 | Lone Joy-Con sticks turned for the sideways hold; saving from Options fixed |
+| 2026-12-24 | Console | 0.2.0: 16:9 view, in-game menu and updater (a real update downloaded, installed and started) |
+| 2026-12-25 | Console | 18 minutes handheld over eight stages, no errors: 58 to 60 fps a stage |
